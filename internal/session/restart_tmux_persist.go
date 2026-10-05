@@ -12,9 +12,26 @@ import (
 // restart's new tmux session name could not be recorded anywhere.
 var errNoStateDB = errors.New("no state database open in this process")
 
-// recordRestartOutcome durably records what the restart just produced — the
-// tmux session name it minted and the status it ended in — at the one place
-// that produces them.
+// restartOutcomeBeforeWriteFn is a test seam for the only meaningful failure
+// window: the runtime commit succeeded, then its logical parent disappeared
+// before the acknowledgement write. Production leaves it as a no-op.
+var restartOutcomeBeforeWriteFn = func() {}
+
+// SetRestartOutcomeBeforeWriteForTest installs a hook at the post-commit,
+// pre-acknowledgement boundary and returns a restore function. It lets command
+// package tests exercise a peer deleting the logical parent in that exact
+// window rather than deleting it before the lifecycle precondition runs.
+func SetRestartOutcomeBeforeWriteForTest(fn func()) func() {
+	previous := restartOutcomeBeforeWriteFn
+	if fn == nil {
+		fn = func() {}
+	}
+	restartOutcomeBeforeWriteFn = fn
+	return func() { restartOutcomeBeforeWriteFn = previous }
+}
+
+// recordRestartOutcome acknowledges the exact runtime generation a restart
+// just committed and emits the change-detection stamp used by other processes.
 //
 // restart()'s fallback-recreate path calls recreateTmuxSession, whose
 // tmux.NewSession appends a fresh short id unconditionally, so the name that
@@ -31,7 +48,7 @@ var errNoStateDB = errors.New("no state database open in this process")
 // the fleet recovery sweep and the web mutator all reach the same mint through
 // Instance.Restart, and every one of them would need its own save otherwise.
 //
-// The write is a targeted single-column UPDATE, not a snapshot save. A CLI
+// The write is a targeted compare-and-update, not a snapshot save. A CLI
 // command loads its rows, restarts (seconds, sometimes more), and would then
 // push that stale snapshot back over everything another process changed in the
 // meantime — a far larger blast radius than the one column the restart
@@ -43,10 +60,14 @@ var errNoStateDB = errors.New("no state database open in this process")
 // and leak another tmux session, which is the original bug's own failure mode.
 // It is recorded instead, and RestartTmuxNameRecorded lets callers with no
 // other save on their path say plainly that the outcome is unknown.
-func (i *Instance) recordRestartOutcome() {
-	stamps, err := i.writeRestartOutcome()
+func (i *Instance) recordRestartOutcome(runtime statedb.RuntimeState, incarnation string) {
+	restartOutcomeBeforeWriteFn()
+	stamps, err := i.writeRestartOutcome(runtime, incarnation)
 
 	i.restartTmuxRecordMu.Lock()
+	if prior := i.launchRecordStamps; err == nil && prior.After != 0 && prior.After == stamps.Before {
+		stamps.Before = prior.Before
+	}
 	i.restartTmuxRecordErr = err
 	i.restartTmuxRecordStamps = stamps
 	i.launchRecordStamps = stamps // zero when the write failed
@@ -63,29 +84,27 @@ func (i *Instance) recordRestartOutcome() {
 }
 
 // writeRestartOutcome performs the targeted write and reports what stopped it.
-func (i *Instance) writeRestartOutcome() (statedb.WriteStamps, error) {
-	name := ""
-	if i.tmuxSession != nil {
-		name = i.tmuxSession.Name
-	}
-	if name == "" {
+func (i *Instance) writeRestartOutcome(runtime statedb.RuntimeState, incarnation string) (statedb.WriteStamps, error) {
+	if runtime.TmuxSession == "" {
 		return statedb.WriteStamps{}, errors.New("restart left no tmux session name to record")
 	}
 
+	// The instance's profile database is authoritative. The process-wide
+	// fallback exists for unsaved/legacy callers, but must not redirect a
+	// loaded instance when another profile happens to be globally active
+	// (withOwningStateDB).
 	var stamps statedb.WriteStamps
 	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
 		var werr error
-		// The launch decision (the tool launched, and a pi's socket) rides the
-		// same UPDATE as the outcome.
-		i.noteLaunch()
-		stamps, werr = db.WriteRestartOutcomeWithLaunch(i.ID, name, string(i.Status), i.Tool, i.PiSocketExported)
+		// Launch intent was already committed with the runtime generation.
+		stamps, werr = db.WriteRestartOutcome(runtime, incarnation)
 		return werr
 	})
 	if errors.Is(err, errNoStateDB) {
 		return statedb.WriteStamps{}, err
 	}
 	if err != nil {
-		return statedb.WriteStamps{}, fmt.Errorf("record restart outcome for tmux session %q: %w", name, err)
+		return statedb.WriteStamps{}, fmt.Errorf("record restart outcome for tmux session %q: %w", runtime.TmuxSession, err)
 	}
 	return stamps, nil
 }
@@ -123,48 +142,6 @@ func (i *Instance) RestartRecordStamps() statedb.WriteStamps {
 	return i.restartTmuxRecordStamps
 }
 
-// persistLaunchDecision records, once the pane has spawned, what its launch
-// was: the tool it launched (launched_tool), whether a pi's launch exported a
-// socket path in AGENTDECK_PI_SOCKET, and the tmux session it spawned in.
-// Start and StartWithMessage are the launch paths the CLI, the web and the TUI
-// share, and not all of them save the instance afterwards, so a start that
-// changed the decision would otherwise leave the old value in storage. They
-// call it right after the spawn succeeds, so a failure before it, or a spawn
-// another process won, leaves storage as it was; the restart's respawn-pane
-// paths call it too. The write moves last_modified, and its stamps are kept for
-// LaunchRecordStamps.
-//
-// A new session the web, the TUI or a fork starts before its first save
-// matches no row: it is marked launchUnrecorded, and that first save records
-// the decision. Any other failure is logged, never fails the launch, and is
-// not handed to a later full save: that save carries this process's view, and
-// another launch may have recorded its own decision under the same tmux name by
-// then (a respawn keeps the name), which the snapshot merge cannot tell from
-// the value this process loaded. The row keeps the previous launch's record
-// (or, if only the last_modified bump failed, this launch's).
-func (i *Instance) persistLaunchDecision() {
-	i.noteLaunch()
-	name := ""
-	if i.tmuxSession != nil {
-		name = i.tmuxSession.TmuxName()
-	}
-	var stamps statedb.WriteStamps
-	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
-		var werr error
-		stamps, werr = db.WriteLaunchDecision(i.ID, name, i.Tool, i.PiSocketExported)
-		return werr
-	})
-	i.restartTmuxRecordMu.Lock()
-	i.launchRecordStamps = stamps // zero when the write failed
-	i.restartTmuxRecordMu.Unlock()
-	i.launchUnrecorded.Store(errors.Is(err, statedb.ErrInstanceNotStored) || errors.Is(err, errNoStateDB))
-	if err != nil && !errors.Is(err, errNoStateDB) && !errors.Is(err, statedb.ErrInstanceNotStored) {
-		sessionLog.Warn("launch_decision_persist_failed",
-			slog.String("instance_id", i.ID),
-			slog.String("error", err.Error()))
-	}
-}
-
 // LaunchRecordStamps returns the last_modified values the last launch's
 // targeted write (a start's, or a restart's outcome) replaced and wrote, or the
 // zero value if it recorded nothing. Like RestartRecordStamps, it lets a
@@ -179,9 +156,43 @@ func (i *Instance) LaunchRecordStamps() statedb.WriteStamps {
 // noteLaunch records on the instance what the launch now spawning ran: its
 // tool, and no wake socket unless it is a pi whose launch exported one (the
 // flag is left from an earlier pi launch otherwise).
-func (i *Instance) noteLaunch() {
+func (i *Instance) noteLaunch() *statedb.RuntimeLaunchDecision {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	i.LaunchedTool = i.Tool
 	if i.Tool != "pi" {
 		i.PiSocketExported = false
 	}
+	return &statedb.RuntimeLaunchDecision{Tool: i.LaunchedTool, PiSocketExported: i.PiSocketExported, BindingKind: activeRuntimeBindingKind(i)}
+}
+
+func (i *Instance) acceptLaunchPublication(state statedb.RuntimeState, launch *statedb.RuntimeLaunchDecision, publication statedb.RuntimePublication) {
+	i.mu.Lock()
+	if !samePhysicalRuntime(i.runtimeStateSnapshotLocked(), state) {
+		i.mu.Unlock()
+		return
+	}
+	i.LaunchedTool, i.PiSocketExported = launch.Tool, launch.PiSocketExported
+	i.mu.Unlock()
+	i.launchUnrecorded.Store(!publication.LaunchRecorded)
+	i.restartTmuxRecordMu.Lock()
+	if prior := i.launchRecordStamps; publication.Stamps.After != 0 && prior.After != 0 && prior.After == publication.Stamps.Before {
+		publication.Stamps.Before = prior.Before
+	}
+	i.launchRecordStamps = publication.Stamps
+	i.restartTmuxRecordMu.Unlock()
+}
+
+func (i *Instance) recordReconciledLaunch(state statedb.RuntimeState, launch *statedb.RuntimeLaunchDecision) error {
+	var stamps statedb.WriteStamps
+	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
+		var err error
+		stamps, err = db.WriteLaunchDecision(state, i.PersistenceIncarnation(), launch.Tool, launch.PiSocketExported)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	i.acceptLaunchPublication(state, launch, statedb.RuntimePublication{LaunchRecorded: true, Stamps: stamps})
+	return nil
 }
