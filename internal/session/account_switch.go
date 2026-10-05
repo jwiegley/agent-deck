@@ -140,6 +140,31 @@ func SwitchAccount(cfg *UserConfig, inst *Instance, account string, opts Account
 	}, err
 }
 
+func commitSwitchAccount(inst *Instance, account string, persist func() error) (string, error) {
+	oldAccount, postCommit, err := SetField(inst, FieldAccount, account, nil)
+	if err != nil {
+		return oldAccount, err
+	}
+	if postCommit != nil {
+		postCommit()
+	}
+	if persist == nil {
+		return oldAccount, nil
+	}
+	if err := persist(); err == nil {
+		return oldAccount, nil
+	} else {
+		_, rollbackPostCommit, rollbackErr := SetField(inst, FieldAccount, oldAccount, nil)
+		if rollbackPostCommit != nil {
+			rollbackPostCommit()
+		}
+		if rollbackErr != nil {
+			return oldAccount, fmt.Errorf("failed to save session state: %v; failed to restore account: %w", err, rollbackErr)
+		}
+		return oldAccount, fmt.Errorf("failed to save session state: %w", err)
+	}
+}
+
 // CommitAccountSwitch persists a successful compatibility account switch with
 // the same scoped native-result CAS used by the unified CLI and TUI. It must
 // replace any legacy full-registry SaveWithGroups call: lifecycle monitoring
@@ -149,4 +174,20 @@ func CommitAccountSwitch(storage *Storage, inst *Instance, result *AccountSwitch
 		return errors.New("account switch storage commit is incomplete")
 	}
 	return storage.CommitNativeHarnessSwitch(inst, result.nativeResult)
+}
+
+// AccountSwitchRestartUnsafe remains a public diagnostic helper for callers
+// that want to reject manual restarts without an exact conversation binding.
+func AccountSwitchRestartUnsafe(inst *Instance, locatedDir string, wasRunning, noRestart bool) (bool, string) {
+	if inst == nil || !wasRunning || noRestart {
+		return false, ""
+	}
+	if locatedDir != "" || inst.ClaudeSessionID != "" || inst.ClaudeDetectedAt.IsZero() {
+		return false, ""
+	}
+	return true, "this session previously held a Claude conversation, but none was found in any " +
+		"configured config dir and it has no recorded conversation id; account not switched and " +
+		"session NOT restarted (restarting in this state can adopt a transcript belonging to another " +
+		"session in the same directory). Re-run with --no-restart to switch the account only, then " +
+		"start it manually once the conversation is located"
 }
