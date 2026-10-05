@@ -107,3 +107,8 @@ func RefreshLiveStatus(instances []*Instance) {
 		_ = inst.Substate()
 	}
 }
+
+func (i *Instance) neverStarted() bool {
+	return i.addedThisProcess && i.lastStartTime.IsZero() &&
+		(i.Status == StatusIdle || i.Status == StatusStarting)
+}

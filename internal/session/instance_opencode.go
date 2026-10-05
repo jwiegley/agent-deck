@@ -75,8 +75,9 @@ func (i *Instance) detectOpenCodeSessionAsync() {
 			time.Sleep(delay)
 		}
 
-		lookedUpFrom := i.boundOpenCodeSessionID()
-		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.adoptOpenCodeSessionLookup(lookedUpFrom, sessionID) {
+		observation := i.CaptureRuntimeBindingObservation("opencode")
+
+		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
 			sessionLog.Debug(
 				"opencode_session_detected",
 				slog.String("session_id", sessionID),
@@ -113,15 +114,13 @@ func (i *Instance) watchForOpenCodeSession() {
 		time.Sleep(pollInterval)
 		attempt++
 
-		i.mu.RLock()
-		alreadyDetected := i.OpenCodeSessionID != ""
-		i.mu.RUnlock()
-		if alreadyDetected {
+		observation := i.CaptureRuntimeBindingObservation("opencode")
+		if observation.value != "" {
 			sessionLog.Debug("opencode_watcher_already_set")
 			return
 		}
 
-		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.adoptOpenCodeSessionLookup("", sessionID) {
+		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
 			sessionLog.Debug(
 				"opencode_watcher_detected",
 				slog.String("session_id", sessionID),
@@ -136,34 +135,25 @@ func (i *Instance) watchForOpenCodeSession() {
 	sessionLog.Debug("opencode_watcher_timeout", slog.Duration("max_duration", maxDuration))
 }
 
-// setOpenCodeSession sets the session ID and stores it in tmux environment.
-func (i *Instance) setOpenCodeSession(sessionID string) {
-	i.mu.Lock()
-	i.setOpenCodeSessionLocked(sessionID)
-	tmuxSession := i.tmuxSession
-	i.mu.Unlock()
-	i.syncOpenCodeSessionEnvironment(tmuxSession, sessionID)
-}
-
-func (i *Instance) boundOpenCodeSessionID() string {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	return i.OpenCodeSessionID
-}
-
-// adoptOpenCodeSessionLookup applies a lookup result only while the binding
-// still holds lookedUpFrom, so a rebind during the lookup is never reverted.
-func (i *Instance) adoptOpenCodeSessionLookup(lookedUpFrom, sessionID string) bool {
-	i.mu.Lock()
-	if i.OpenCodeSessionID != lookedUpFrom {
-		i.mu.Unlock()
-		logStaleOpenCodeLookup(lookedUpFrom, sessionID)
+func (i *Instance) publishOpenCodeSessionCandidate(observation RuntimeBindingObservation, sessionID string, detectedAt time.Time) bool {
+	if sessionID == "" {
 		return false
 	}
-	i.setOpenCodeSessionLocked(sessionID)
+	if err := i.PublishRuntimeBindingObservation(observation, sessionID, detectedAt); err != nil {
+		sessionLog.Debug("opencode_binding_rejected",
+			slog.String("session_id", sessionID), slog.String("error", err.Error()))
+		return false
+	}
+
+	i.mu.Lock()
+	i.OpenCodeStartedAt = 0
 	tmuxSession := i.tmuxSession
 	i.mu.Unlock()
-	i.syncOpenCodeSessionEnvironment(tmuxSession, sessionID)
+	if tmuxSession != nil {
+		if err := tmuxSession.SetEnvironment("OPENCODE_SESSION_ID", sessionID); err != nil {
+			sessionLog.Warn("opencode_set_env_failed", slog.String("error", err.Error()))
+		}
+	}
 	return true
 }
 
@@ -171,22 +161,6 @@ func logStaleOpenCodeLookup(lookedUpFrom, sessionID string) {
 	sessionLog.Debug("opencode_session_lookup_stale",
 		slog.String("looked_up_from", lookedUpFrom),
 		slog.String("session_id", sessionID))
-}
-
-// setOpenCodeSessionLocked updates in-memory binding state. The caller must
-// hold i.mu for writing.
-func (i *Instance) setOpenCodeSessionLocked(sessionID string) {
-	i.OpenCodeSessionID = sessionID
-	i.OpenCodeDetectedAt = time.Now()
-	i.OpenCodeStartedAt = 0
-}
-
-func (i *Instance) syncOpenCodeSessionEnvironment(tmuxSession *tmux.Session, sessionID string) {
-	if tmuxSession != nil {
-		if err := tmuxSession.SetEnvironment("OPENCODE_SESSION_ID", sessionID); err != nil {
-			sessionLog.Warn("opencode_set_env_failed", slog.String("error", err.Error()))
-		}
-	}
 }
 
 type openCodeSessionMetadata struct {
@@ -447,6 +421,7 @@ func (i *Instance) SyncOpenCodeLaunchID() {
 	if i.Tool != "opencode" || i.IsSSH() || i.IsSandboxed() || !i.openCodeUsesV2CLI() {
 		return
 	}
+	observation := i.CaptureRuntimeBindingObservation("opencode")
 	i.mu.RLock()
 	tmuxSession, currentID := i.tmuxSession, i.OpenCodeSessionID
 	i.mu.RUnlock()
@@ -454,11 +429,7 @@ func (i *Instance) SyncOpenCodeLaunchID() {
 		return
 	}
 	if id := i.openCodeLaunchID(tmuxSession); id != "" {
-		i.mu.Lock()
-		defer i.mu.Unlock()
-		if i.OpenCodeSessionID == "" && i.tmuxSession == tmuxSession {
-			i.setOpenCodeSessionLocked(id)
-		}
+		i.publishOpenCodeSessionCandidate(observation, id, time.Now())
 	}
 }
 
@@ -667,6 +638,13 @@ func parseOpenCodeServiceSessionPage(output []byte) ([]openCodeSessionMetadata, 
 		sessions = append(sessions, session.flatten())
 	}
 	return sessions, page.Cursor.Next, true
+}
+
+// QueryOpenCodeSessionCandidate returns the best current OpenCode candidate
+// without claiming or mutating the instance binding. Callers that publish the
+// result must capture a RuntimeBindingObservation before invoking this query.
+func (i *Instance) QueryOpenCodeSessionCandidate() string {
+	return i.queryOpenCodeSession()
 }
 
 // normalizePath normalizes a file path for comparison
