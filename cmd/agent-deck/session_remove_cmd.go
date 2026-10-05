@@ -116,14 +116,17 @@ func handleSessionRemove(profile string, args []string) {
 	//
 	// KillAndWait runs the SIGTERM→SIGKILL escalation synchronously so
 	// the kill completes before this short-lived CLI exits.
-	saveStoppedBeforeRemoval(storage, inst)
-	stopErr := inst.KillAndWait()
+	selection := inst.CaptureRuntimeSelection()
+	if err := inst.DeleteAndWaitCaptured(selection); err != nil {
+		out.Error(fmt.Sprintf("failed to remove session: %v", err), ErrCodeInvalidOperation)
+		os.Exit(1)
+	}
 	inst.RecordTelemetryEnd(telemetry.EndDelete)
 
 	worktreeKept := false
 	var profilesUnchecked []string
 	if *pruneWorktree {
-		worktreeKept, profilesUnchecked = pruneSessionWorktree(inst, instances, newWorktreeRemovalGuard(profile), stopErr, *force, *jsonOutput)
+		worktreeKept, profilesUnchecked = pruneSessionWorktree(inst, instances, newWorktreeRemovalGuard(profile), nil, *force, *jsonOutput)
 	}
 
 	// v1.9.1 (#909): RemoveSessionAndVerify replaces the
@@ -133,9 +136,13 @@ func handleSessionRemove(profile string, args []string) {
 	// reports success but row stays" failure noted in the bug report.
 	instances = dropInstance(instances, inst.ID)
 	groupTree := session.NewGroupTreeWithGroups(instances, groups)
-	if err := storage.RemoveSessionAndVerify(inst.ID, instances, groupTree); err != nil {
+	if err := storage.SaveGroupsOnly(groupTree); err != nil {
 		out.Error(fmt.Sprintf("failed to remove session: %v", err), ErrCodeInvalidOperation)
 		exitCLI(1)
+	}
+	if exists, err := storage.InstanceExists(inst.ID); err != nil || exists {
+		out.Error(fmt.Sprintf("failed to verify conditional removal: exists=%v err=%v", exists, err), ErrCodeInvalidOperation)
+		os.Exit(1)
 	}
 
 	// Best-effort cleanup for the removed row (issue #910 sweep,
@@ -219,6 +226,25 @@ func rejectExtraRemoveArgs(out *CLIOutput, fs *flag.FlagSet) {
 // removedSessionRow is the {id,title} payload emitted for each removed session.
 type removedSessionRow = map[string]interface{}
 
+// pruneSessionWorktree removes a worktree only once the caller has stopped
+// the session and checked that no other session uses the worktree.
+func pruneSessionWorktree(inst *session.Instance, instances []*session.Instance, guard *worktreeRemovalGuard, stopErr error, force, jsonOutput bool) (kept bool, unchecked []string) {
+	if !inst.IsWorktree() {
+		return false, nil
+	}
+	keep, unchecked := keepWorktreeAfterStop(inst, instances, guard, stopErr, force, jsonOutput)
+	if keep {
+		return true, nil
+	}
+	if backend, err := detectAndCreateBackend(inst.WorktreeRepoRoot); err == nil {
+		if err := backend.RemoveWorktree(inst.WorktreePath, true); err != nil {
+			fmt.Fprintf(os.Stderr, "warn: worktree remove failed for %s: %v\n", inst.ID, err)
+		}
+		_ = backend.PruneWorktrees()
+	}
+	return false, unchecked
+}
+
 // removeAllErrored implements the --all-errored bulk path.
 func removeAllErrored(
 	out *CLIOutput,
@@ -300,24 +326,22 @@ func bulkRemoveSessions(
 
 	removed := make([]removedSessionRow, 0, len(doomed))
 	removedIDs := make([]string, 0, len(doomed))
-	// Keep sessions whose stop failed in the sharing check even after their
-	// registry rows are removed. A later session may use the same worktree.
+	selections := make(map[string]session.RuntimeSelection, len(doomed))
+	for _, inst := range doomed {
+		selections[inst.ID] = inst.CaptureRuntimeSelection()
+	}
 	live := append([]*session.Instance(nil), instances...)
 	for _, inst := range doomed {
-		saveStoppedBeforeRemoval(storage, inst)
-		stopErr := inst.KillAndWait()
-		worktreeKept := false
-		var profilesUnchecked []string
-		if pruneWorktree {
-			worktreeKept, profilesUnchecked = pruneSessionWorktree(inst, live, guard, stopErr, force, out.jsonMode)
-		}
-		if stopErr == nil {
-			live = dropInstance(live, inst.ID)
-		}
-		if err := storage.DeleteInstance(inst.ID); err != nil {
+		if err := inst.DeleteAndWaitCaptured(selections[inst.ID]); err != nil {
 			out.Error(fmt.Sprintf("failed to remove session %s: %v", inst.ID, err), ErrCodeInvalidOperation)
 			exitBulkRemove(1)
 		}
+		worktreeKept := false
+		var profilesUnchecked []string
+		if pruneWorktree {
+			worktreeKept, profilesUnchecked = pruneSessionWorktree(inst, live, guard, nil, force, out.jsonMode)
+		}
+		live = dropInstance(live, inst.ID)
 		// Clean up per deleted row, right away: a later failure exits, and
 		// the rows already deleted must still be swept and announced.
 		session.CleanupRemovedSession(storage.Profile(), inst.ID)
@@ -346,8 +370,9 @@ func bulkRemoveSessions(
 	}
 
 	for _, id := range removedIDs {
-		if exists, _ := storage.InstanceExists(id); exists {
-			_ = storage.DeleteInstance(id)
+		if exists, err := storage.InstanceExists(id); err != nil || exists {
+			out.Error(fmt.Sprintf("failed to verify conditional removal %s: exists=%v err=%v", id, exists, err), ErrCodeInvalidOperation)
+			exitBulkRemove(1)
 		}
 	}
 	return removed
@@ -375,41 +400,6 @@ func warnRemovedSessionCleanup(r session.RemovedSessionCleanup, id string, jsonO
 	if r.NotifyStateErr != nil {
 		fmt.Fprintf(os.Stderr, "warn: notify-state sweep for %s failed: %v\n", id, r.NotifyStateErr)
 	}
-}
-
-// saveStoppedBeforeRemoval saves the row as stopped before a removal kills
-// the session (#2806). The row is deleted only after the kill and, with a
-// worktree, after `git worktree remove`, which can take longer than the
-// notify daemon's 5 s death grace on a big tree. Until then the daemon would
-// read the old row with no pane and tell the parent the child "exited while
-// idle". A stopped row is a deliberate end, so it never does. Best-effort: a
-// failed write leaves the old behavior.
-func saveStoppedBeforeRemoval(storage *session.Storage, inst *session.Instance) {
-	if storage == nil || inst == nil {
-		return
-	}
-	if db := storage.GetDB(); db != nil {
-		_ = db.WriteStatus(inst.ID, string(session.StatusStopped), inst.Tool)
-	}
-}
-
-// pruneSessionWorktree removes a worktree only once the caller has stopped
-// the session and checked that no other session uses the worktree.
-func pruneSessionWorktree(inst *session.Instance, instances []*session.Instance, guard *worktreeRemovalGuard, stopErr error, force, jsonOutput bool) (kept bool, unchecked []string) {
-	if !inst.IsWorktree() {
-		return false, nil
-	}
-	keep, unchecked := keepWorktreeAfterStop(inst, instances, guard, stopErr, force, jsonOutput)
-	if keep {
-		return true, nil
-	}
-	if backend, err := detectAndCreateBackend(inst.WorktreeRepoRoot); err == nil {
-		if err := backend.RemoveWorktree(inst.WorktreePath, true); err != nil {
-			fmt.Fprintf(os.Stderr, "warn: worktree remove failed for %s: %v\n", inst.ID, err)
-		}
-		_ = backend.PruneWorktrees()
-	}
-	return false, unchecked
 }
 
 // worktreeRemovalGuard is the one check every CLI path runs before it removes
