@@ -37,28 +37,39 @@ func TestConductorSharedTemplate_SessionsSkipsArchivedRows(t *testing.T) {
 			}
 
 			// The shared file the previous release wrote is recognised as
-			// generated and migrated, not left behind as user-edited.
-			// The Standing Orders section came later, so the pre-#2972 file
-			// is the generation after the pre-Standing-Orders one.
-			noOrders := renderConductorInstructionsTemplate(preStandingOrdersConductorInstructionsTemplate(conductorSharedClaudeMDTemplate), "", DefaultProfile, spec)
-			before := strings.Replace(noOrders, row, conductorSessionsRowBefore2972, 1)
+			// generated and migrated, not left behind as user-edited. Both
+			// upstream and fork generations predate Standing Orders.
+			noOrders := preStandingOrdersConductorInstructionsTemplate(conductorSharedClaudeMDTemplate)
+			upstreamCurrent := renderConductorInstructionsTemplate(preQueuedCountConductorInstructionsTemplate(noOrders), "", DefaultProfile, spec)
+			upstreamBefore := strings.Replace(upstreamCurrent, row, conductorSessionsRowBefore2972, 1)
+			forkCurrent := renderConductorInstructionsTemplate(noOrders, "", DefaultProfile, spec)
+			forkBefore := strings.Replace(forkCurrent, row, conductorSessionsRowBefore2972, 1)
 			gens := renderConductorInstructionsGenerations(conductorSharedClaudeMDTemplate, "", DefaultProfile, spec)
-			if len(gens) < 2 || gens[1] != before {
-				t.Fatal("the pre-#2972 shared file is not the newest reconstructed generation")
+			if len(gens) < 2 || gens[1] != upstreamBefore {
+				t.Fatal("upstream's pre-#2972 shared file is not the generation after pre-Standing-Orders")
 			}
-			path := filepath.Join(t.TempDir(), spec.InstructionsFileName)
-			if err := os.WriteFile(path, []byte(before), 0o644); err != nil {
-				t.Fatal(err)
+			forkListed := false
+			for _, gen := range gens {
+				forkListed = forkListed || gen == forkBefore
 			}
-			if err := writeGeneratedFileOrMigrate(path, gens, current, 0o644); err != nil {
-				t.Fatal(err)
+			if !forkListed {
+				t.Fatal("the fork's pre-#2972 shared file is not a reconstructed generation")
 			}
-			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !matchesTemplateContent(string(got), current) {
-				t.Fatal("a pre-#2972 shared file was not migrated")
+			for _, before := range []string{upstreamBefore, forkBefore} {
+				path := filepath.Join(t.TempDir(), spec.InstructionsFileName)
+				if err := os.WriteFile(path, []byte(before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := writeGeneratedFileOrMigrate(path, gens, current, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !matchesTemplateContent(string(got), current) {
+					t.Fatal("a pre-#2972 shared file was not migrated")
+				}
 			}
 		})
 	}
