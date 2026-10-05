@@ -31,27 +31,20 @@ import (
 // errRestartBlocked wraps the reason a restart was refused.
 var errRestartBlocked = errors.New("restart blocked")
 
-// nonAttachSessionActionInFlight reports whether a create/resume/fork/setup/
-// remote restart is still running, excluding an active tmux attach.
-func (h *Home) nonAttachSessionActionInFlight() bool {
+// sessionActionInFlight reports whether a create/resume/fork/setup/remote
+// restart is still running, a tmux attach is being set up, or a confirmed
+// worktree finish is still running. The finish counts once Esc has dismissed
+// its progress into the background, where hasModalVisible no longer sees it:
+// the re-exec would stop it partway through its merge or deletes.
+func (h *Home) sessionActionInFlight() bool {
 	return len(h.launchingSessions) > 0 ||
 		len(h.resumingSessions) > 0 ||
 		len(h.forkingSessions) > 0 ||
 		len(h.creatingSessions) > 0 ||
 		len(h.setupRunningSessions) > 0 ||
-		len(h.remoteRestarting) > 0
-}
-
-// sessionActionInFlight reports whether a create/resume/fork/setup/remote
-// restart is still running, or a tmux attach is being set up.
-func (h *Home) sessionActionInFlight() bool {
-	return h.nonAttachSessionActionInFlight() || h.isAttaching.Load()
-}
-
-// restartBlockedExcludingAttach reports whether a cheap non-attach state check
-// in restartBlockReason would refuse a restart at detach.
-func (h *Home) restartBlockedExcludingAttach() bool {
-	return h.restartRequested || h.hasModalVisible() || h.insertMode || h.nonAttachSessionActionInFlight()
+		len(h.remoteRestarting) > 0 ||
+		h.isAttaching.Load() ||
+		h.worktreeFinishDialog.IsExecuting()
 }
 
 // Seams for the pre-arm check of the restart target; tests swap them so no
