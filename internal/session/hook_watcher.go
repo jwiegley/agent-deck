@@ -31,6 +31,19 @@ const (
 	codexConsumeLockDelay    = 5 * time.Millisecond
 )
 
+// HookStatusFingerprint identifies the exact hook file contents that produced
+// a status observation. Hook timestamps have whole-second granularity, so they
+// cannot safely distinguish two different events written during one second.
+type HookStatusFingerprint [sha256.Size]byte
+
+func hookStatusSourceFingerprint(data []byte) HookStatusFingerprint {
+	return sha256.Sum256(data)
+}
+
+func (f HookStatusFingerprint) valid() bool {
+	return f != HookStatusFingerprint{}
+}
+
 // OpenHookFileNoFollow opens a hook artifact for reading without following a
 // final-component symlink and without blocking, and only when it is a regular
 // file. The hook dirs (the sandbox scope in particular) are writable from a
@@ -270,10 +283,7 @@ type HookStatus struct {
 	HookGeneration           string
 	Sequence                 uint64
 	codexCompletionConsumed  bool
-	// LaunchToken is the launch token of the process that wrote the record
-	// (launch_token, issue #3603; see launch_token.go). Empty when the
-	// writer had none.
-	LaunchToken string
+	Fingerprint              HookStatusFingerprint // Exact source-file identity
 	// PiSettleTurnID, PiSettleSessionID and PiSettledAt are a pi run's identity,
 	// merged into the status file by the run's agent_settled without a status
 	// edge. The next turn_start rebuilds the file and erases them.
@@ -721,8 +731,10 @@ func (w *StatusFileWatcher) scanDirEntriesInto(out map[string]*HookStatus, dir s
 			PiSettledAt:              raw.PiSettledAt,
 			Settles:                  raw.Settles,
 			PiRunID:                  raw.PiRunID,
-			PiOrphanRuns:             orphanArray(raw.PiOrphanRuns), PiOrphanCount: min(len(raw.PiOrphanRuns), PiOrphanRunsMax),
-			ReceivedAt: receivedAtFromNS(raw.ReceivedAtNS),
+			PiOrphanRuns:             orphanArray(raw.PiOrphanRuns),
+			PiOrphanCount:            min(len(raw.PiOrphanRuns), PiOrphanRunsMax),
+			ReceivedAt:               receivedAtFromNS(raw.ReceivedAtNS),
+			Fingerprint:              hookStatusSourceFingerprint(data),
 		}
 		maskConsumedCodexCompletion(instanceID, hookStatus)
 		out[instanceID] = hookStatus
@@ -932,8 +944,10 @@ func (w *StatusFileWatcher) processFile(filePath string) {
 		PiSettledAt:              status.PiSettledAt,
 		Settles:                  status.Settles,
 		PiRunID:                  status.PiRunID,
-		PiOrphanRuns:             orphanArray(status.PiOrphanRuns), PiOrphanCount: min(len(status.PiOrphanRuns), PiOrphanRunsMax),
-		ReceivedAt: receivedAtFromNS(status.ReceivedAtNS),
+		PiOrphanRuns:             orphanArray(status.PiOrphanRuns),
+		PiOrphanCount:            min(len(status.PiOrphanRuns), PiOrphanRunsMax),
+		ReceivedAt:               receivedAtFromNS(status.ReceivedAtNS),
+		Fingerprint:              hookStatusSourceFingerprint(data),
 	}
 	maskConsumedCodexCompletion(instanceID, hookStatus)
 
