@@ -189,7 +189,10 @@ func (d *TransitionDaemon) ingestCommsSpool(profile string, byID map[string]*Ins
 	// in the profile list) never gets a ledger directory.
 	var l *comms.Ledger
 	if d.commsPrompts == nil {
-		d.commsPrompts = map[string]CommsSpoolEntry{}
+		d.commsPrompts = map[string]map[string]CommsSpoolEntry{}
+	}
+	if d.commsPrompts[profile] == nil {
+		d.commsPrompts[profile] = map[string]CommsSpoolEntry{}
 	}
 	for _, id := range ListCommsSpoolInstances() {
 		inst := byID[id]
@@ -235,10 +238,10 @@ func (d *TransitionDaemon) ingestCommsEntry(l *comms.Ledger, profile string, ins
 			RemoveCommsSpoolEntry(e)
 			return true
 		}
-		if prev, ok := d.commsPrompts[inst.ID]; ok && prev.path != e.path {
+		if prev, ok := d.commsPrompts[profile][inst.ID]; ok && prev.path != e.path {
 			RemoveCommsSpoolEntry(prev)
 		}
-		d.commsPrompts[inst.ID] = e
+		d.commsPrompts[profile][inst.ID] = e
 		// An enrolled parent's prompt confirms the records a wake line
 		// showed it (how a Codex parent's wake is acknowledged).
 		d.commsAckPrompt(l, inst, e.Prompt, e.WakeNonce)
@@ -287,7 +290,7 @@ func (d *TransitionDaemon) ingestCommsEntry(l *comms.Ledger, profile string, ins
 	// running inside that turn: the prompt is not its own, and its turn end
 	// neither takes it nor removes it below.
 	notOwn := commsTurnNotTheInstances(inst, e)
-	prompt := d.commsPrompts[inst.ID]
+	prompt := d.commsPrompts[profile][inst.ID]
 	if notOwn {
 		prompt = CommsSpoolEntry{}
 	}
@@ -390,7 +393,7 @@ func (d *TransitionDaemon) ingestCommsEntry(l *comms.Ledger, profile string, ins
 	if prompt.path != "" {
 		RemoveCommsSpoolEntry(prompt)
 	}
-	delete(d.commsPrompts, inst.ID)
+	delete(d.commsPrompts[profile], inst.ID)
 	return true
 }
 
