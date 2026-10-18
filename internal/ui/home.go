@@ -494,7 +494,6 @@ type Home struct {
 	statusTrigger       chan statusUpdateRequest // Triggers background status update
 	statusWorkerDone    chan struct{}            // Signals worker has stopped
 	lastFullStatusSweep atomic.Int64             // UnixNano timestamp of last periodic status batch (legacy field name)
-	lastPersistedStatus map[string]string        // legacy claim memo; status publication is owned by session.UpdateStatus
 	// substates persists the substate of every session this process polls
 	// (session_substates, #3220), next to its status in persistPolledStatuses.
 	substates session.SubstateRecorder

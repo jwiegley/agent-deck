@@ -1175,30 +1175,6 @@ func (h *Home) recordPolledSubstates(db *statedb.StateDB, instances []*session.I
 	_ = h.substates.Record(db, obs)
 }
 
-// writeStatusIfCurrent persists status only while the shared row still holds
-// expected, so a status another process committed in between (a CLI
-// `session stop`, #2669) is not overwritten by this process's stale sample.
-// When the write loses, it returns the committed status for the caller to
-// adopt; committed is "" when the row could not be read or does not exist.
-func writeStatusIfCurrent(db *statedb.StateDB, id, expected, status, tool string) (committed string, applied bool) {
-	applied, err := db.WriteStatusIfCurrent(id, expected, status, tool)
-	if err != nil {
-		return "", false
-	}
-	if applied {
-		return status, true
-	}
-	rows, err := db.ReadAllStatuses()
-	if err != nil {
-		return "", false
-	}
-	row, ok := rows[id]
-	if !ok {
-		return "", false
-	}
-	return row.Status, false
-}
-
 func (h *Home) publishCurrentSessionStates() {
 	h.instancesMu.RLock()
 	instances := make([]*session.Instance, len(h.instances))
