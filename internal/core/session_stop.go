@@ -113,8 +113,11 @@ func drainGroupQueue(ctx context.Context, storage *session.Storage, groupPath st
 			return nil, ""
 		}
 		if started.Started {
-			return next, ""
+			return next, started.RuntimeWarning
 		}
+		// Claimed by another drainer: StartQueued updated this stale copy
+		// (to the winner's durable status), so the cap check and
+		// FindNextQueued move past it.
 	}
 	return nil, ""
 }
