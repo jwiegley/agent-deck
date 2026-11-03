@@ -3,6 +3,7 @@ package tmux
 import (
 	"os/exec"
 	"testing"
+	"time"
 )
 
 // SetCachedSubstateForTest seeds the cached substate so tests can exercise
@@ -32,4 +33,19 @@ func SetKeySenderHookForTest(t testing.TB, hook func(args []string)) {
 		return orig(socketName, args...)
 	}
 	t.Cleanup(func() { keySenderExec = orig })
+}
+
+// ResetDefaultServerSessionsForTest drops the foreign-server guard's cached
+// default-server listing (foreign_server.go), now and at cleanup, so a test
+// that stages a default server is not answered from a listing up to
+// defaultServerSessionsTTL old.
+func ResetDefaultServerSessionsForTest(t testing.TB) {
+	t.Helper()
+	reset := func() {
+		defaultServerSessions.Lock()
+		defaultServerSessions.names, defaultServerSessions.err, defaultServerSessions.at = nil, nil, time.Time{}
+		defaultServerSessions.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
 }
