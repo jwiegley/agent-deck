@@ -1111,10 +1111,9 @@ func (i *Instance) GetJSONLPath() string {
 // for a session id under a specific config dir, or "" when none exists.
 // Optional additional working directories are exact candidates before the glob.
 //
-// It is exported for callers that must resolve a transcript against a
-// PER-INSTANCE config dir. GetJSONLPath resolves against the process-wide
-// GetClaudeConfigDir(), which agent-deck's account/conductor/group scoping and
-// per-session scratch homes make frequently wrong for a given instance.
+// It is exported for callers that must resolve a transcript against a config
+// dir of their own choosing, such as a per-session scratch home. GetJSONLPath
+// resolves against the instance's own config dir and then the process-wide one.
 func ResolveClaudeTranscriptPath(configDir, projectPath, sessionID string, additionalPaths ...string) string {
 	if configDir == "" || sessionID == "" {
 		return ""
@@ -1160,6 +1159,7 @@ func (i *Instance) getClaudeLastResponse() (*ResponseOutput, error) {
 	// A slot session whose transcript is missing must fail here (so the caller
 	// falls back) and never be answered from another dir; see
 	// claudeReaderConfigDirs.
+
 	sessionFile := ""
 	for _, dir := range i.claudeReaderConfigDirs() {
 		if sessionFile = resolveClaudeTranscriptPath(dir, i.ProjectPath, i.ClaudeSessionID, i.EffectiveWorkingDir()); sessionFile != "" {
