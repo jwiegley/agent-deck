@@ -640,6 +640,12 @@ func stepDetachShell(w *widthRun) error {
 }
 
 func stepFork(w *widthRun) error {
+	if err := w.waitFor(func() (bool, error) {
+		pane, err := w.pane()
+		return !strings.Contains(pane, "restarted into"), err
+	}, 10*time.Second); err != nil {
+		return err
+	}
 	if err := w.moveCursorToText("claude-waiting", 40); err != nil {
 		return err
 	}
