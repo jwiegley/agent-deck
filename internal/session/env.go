@@ -315,8 +315,8 @@ func paneWarning(msg string) string {
 }
 
 // buildSourceCmd creates a shell command to source a file.
-// If ignoreMissing is true, a missing file is skipped with a one-line
-// warning in the pane (see sourceEnvFileCmd).
+// With ignoreMissing, a missing file or directory warns and sources /dev/null
+// so the launch chain continues. A path ending in a newline is refused.
 // The path is single-quoted so $(...), backticks or quotes in it (from
 // config, env expansion or the project dir) stay literal.
 func buildSourceCmd(path string, ignoreMissing bool) string {
