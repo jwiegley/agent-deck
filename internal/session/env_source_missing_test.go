@@ -21,7 +21,8 @@ func TestBuildSourceCmd_MissingFileDoesNotStopChain(t *testing.T) {
 		`export A=b && ` + src + ` && ` + src + ` && printf ran`,
 	} {
 		out, err := runSourceCmdInBash(t, dir, cmd)
-		if err != nil || out != "ran" {
+		want := strings.Repeat("agent-deck: warning: env file not found, skipped: "+missing+"\n", strings.Count(cmd, src)) + "ran"
+		if err != nil || out != want {
 			t.Errorf("command after a missing env file did not run (err=%v, out=%q)\ncmd: %s", err, out, cmd)
 		}
 	}
@@ -91,7 +92,8 @@ func TestBuildEnvSourceCommand_MissingShellEnvFileStillLaunches(t *testing.T) {
 
 	cmd := prefix + `printf '%s' "ran:$LOC5_SENTINEL"`
 	out, err := runSourceCmdInBash(t, dir, cmd)
-	if err != nil || out != "ran:sourced" {
+	want := "agent-deck: warning: env file not found, skipped: " + filepath.Join(dir, "missing.env") + "\nran:sourced"
+	if err != nil || out != want {
 		t.Errorf("command after the env prefix did not run with the present file sourced (err=%v, out=%q)\ncmd: %s", err, out, cmd)
 	}
 }

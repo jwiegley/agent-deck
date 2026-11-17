@@ -378,11 +378,18 @@ func posixSourceFile(word, path string, ignoreMissing, warnMissing bool) string 
 		}
 		return word + " " + quoted
 	}
-	missing := ":"
-	if warnMissing {
-		missing = `printf 'agent-deck: warning: env file not found, skipped: %s\n' ` + quoted + ` >&2`
+	// Command substitution trims trailing newlines. Never open a different
+	// file from the one whose existence we checked.
+	if strings.HasSuffix(path, "\n") {
+		return paneWarning("unsupported env file path ending in a newline") + " && false"
 	}
-	return fmt.Sprintf(`{ if [ -f %s ]; then %s %s; else %s; fi; }`, quoted, word, quoted, missing)
+	missing := "printf /dev/null"
+	if warnMissing {
+		// Only the missing-file branch needs a child shell. Keep the path
+		// as data in $1; the warning must not enter the filename on stdout.
+		missing = `sh -c 'printf "agent-deck: warning: env file not found, skipped: %s\n" "$1" >&2; printf /dev/null' sh ` + quoted
+	}
+	return fmt.Sprintf(`%s "$([ -f %s ] && printf %%s %s || %s)"`, word, quoted, quoted, missing)
 }
 
 // resolvePath resolves a user-specified config file path:
