@@ -289,10 +289,10 @@ jobs:
             go-race-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             go-race-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
 
-      # tmux + zoxide back the session and quick-open picker tests that the
-      # suite exercises for real.
-      - name: Install tmux and zoxide
-        timeout-minutes: 5
+      # tmux <3.6 with utempter can lose SIGCHLD (tmux #4559), leaving
+      # dead panes without exit status. Use the same pinned build as Docker.
+      - name: Install fixed tmux and zoxide
+        timeout-minutes: 10
         run: |
           bash .github/scripts/apt-install.sh tmux zoxide
           tmux -V
