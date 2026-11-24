@@ -33,18 +33,3 @@ func (p undoPrevState) wantsRestart() bool {
 	}
 	return p.status != session.StatusStopped && p.status != session.StatusError
 }
-
-// restartForUndo restarts a session an undo brings back (a seam for tests).
-var restartForUndo = func(inst *session.Instance) error { return inst.Restart() }
-
-// restoreForUndo puts inst back the way it was when it was deleted. It
-// restarts an active session and otherwise restores the saved status (the
-// archived flag is still on the instance). It is shared by the TUI ctrl+z and
-// the web undo so both surfaces behave the same.
-func restoreForUndo(inst *session.Instance, prev undoPrevState) (restarted bool, err error) {
-	if prev.wantsRestart() {
-		return true, restartForUndo(inst)
-	}
-	inst.SetStatusThreadSafe(prev.status)
-	return false, nil
-}
