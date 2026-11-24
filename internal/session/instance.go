@@ -513,6 +513,14 @@ type Instance struct {
 	// `session set <id> context-level <none|primer|full>` (empty clears).
 	ContextLevel string `json:"context_level,omitempty"`
 
+	// InstructionsFiles is the per-session list of operator instruction files
+	// (issue #3206): absolute paths, read at every spawn and appended as their
+	// own section to the identity block (instructions_files.go). Persisted in
+	// the tool_data extras zone (instructions_files_persist.go). CLI:
+	// `add|launch --instructions-file <path>` (repeatable) and
+	// `session set <id> instructions-file "<path>[,<path>...]"` (empty clears).
+	InstructionsFiles []string `json:"instructions_files,omitempty"`
+
 	// QueuedMessage is the -m prompt of a session queued at its group's
 	// max_concurrent cap. Every path off the queue (Storage.StartQueued, a
 	// direct or TUI start, a restart) takes it off the row in the same write
@@ -1908,6 +1916,8 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		}
 	case i.Tool == "gemini":
 		command = i.buildGeminiCommand(i.Command)
+	case i.Tool == "antigravity":
+		command = i.buildEnvSourceCommand() + i.antigravityCommand()
 	case i.Tool == "copilot":
 		command = buildCopilotCommand(i)
 		// Record start time for session ID detection (Unix millis)
@@ -2179,7 +2189,7 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	// Start async session ID detection for Codex
 	// This runs in background and captures the session ID once Codex creates it
 	if IsCodexCompatible(i.Tool) {
-		go i.detectCodexSessionAsync()
+		i.startCodexDetection()
 	}
 
 	// Start async session ID detection for Copilot
@@ -2336,6 +2346,9 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 		}
 	case i.Tool == "gemini":
 		command = i.buildGeminiCommand(i.Command)
+	case i.Tool == "antigravity":
+		command, promptEmbeddedInCommand = i.buildAntigravityCommandWithPrompt(message)
+		command = i.buildEnvSourceCommand() + command
 	case i.Tool == "opencode":
 		if i.IsForkAwaitingStart {
 			command = i.buildOpenCodeCommand(i.consumeForkStartCommand())
@@ -2572,7 +2585,7 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 		go i.detectOpenCodeSessionAsync()
 	}
 	if IsCodexCompatible(i.Tool) {
-		go i.detectCodexSessionAsync()
+		i.startCodexDetection()
 	}
 
 	// Send message synchronously (CLI will wait). Codex may already carry the
@@ -2627,7 +2640,7 @@ func (i *Instance) updateStatusWithEvidence(pass *StatusUpdatePass, syncMetadata
 func graceWindowStatus(ctx context.Context, current Status) Status {
 	candidate := current
 	switch current {
-	case StatusRunning, StatusIdle, StatusQueued, StatusStopped:
+	case StatusRunning, StatusIdle, StatusQueued, StatusStopped, StatusError:
 	default:
 		candidate = StatusStarting
 	}
@@ -2694,8 +2707,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	}
 
 	if i.tmuxSession == nil {
-		if i.addedThisProcess && i.lastStartTime.IsZero() &&
-			(candidate == StatusIdle || candidate == StatusStarting) {
+		if i.neverStarted() && (candidate == StatusIdle || candidate == StatusStarting) {
 			// A session that was added but never started has no tmux yet; it is
 			// not an error, just not-yet-running. Keep it idle (✕ → ○).
 			candidate = StatusIdle
@@ -2762,8 +2774,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 		// Queued is operator intent, like stopped: the session waits for group
 		// capacity and was never started, so an absent tmux session is expected
 		// and no death is classified. Only the queue drain's start replaces it.
-		if i.addedThisProcess && i.lastStartTime.IsZero() &&
-			(candidate == StatusIdle || candidate == StatusStarting) {
+		if i.neverStarted() && (candidate == StatusIdle || candidate == StatusStarting) {
 			// Added but never started: no tmux session was ever created, so an
 			// absent tmux is expected — classify as idle, not error (✕ → ○).
 			candidate = StatusIdle

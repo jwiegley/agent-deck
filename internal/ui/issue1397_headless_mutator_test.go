@@ -395,6 +395,9 @@ func TestRuntimeLifecycle_WebDeleteLiveUndoTombstoneLifecycle(t *testing.T) {
 	t.Run("failed undo retains", func(t *testing.T) {
 		h, storage := newHeadlessHomeForTest(t, "_test_web_undo_live_failure")
 		remove := seedSession(t, storage, nil, "web-live-undo-failure", "restore")
+		if err := storage.GetDB().WriteStatus(remove.ID, string(session.StatusIdle), remove.Tool); err != nil {
+			t.Fatal(err)
+		}
 		h.headless = false
 		if err := h.HydrateInstancesFromStorage(); err != nil {
 			t.Fatalf("hydrate: %v", err)
@@ -483,6 +486,9 @@ func TestRuntimeLifecycle_WebUndoRotatesIncarnationAndRestoresCanonicalState(t *
 	remove := seedSession(t, storage, nil, "web-undo-restore", "restore")
 	deletedIncarnation := remove.PersistenceIncarnation()
 	_ = seedSession(t, storage, []*session.Instance{remove}, "web-undo-keep", "keep")
+	if err := storage.GetDB().WriteStatus(remove.ID, string(session.StatusIdle), remove.Tool); err != nil {
+		t.Fatal(err)
+	}
 	h.search = NewSearch()
 	m := NewWebMutator(h)
 	if err := m.DeleteSession(remove.ID); err != nil {

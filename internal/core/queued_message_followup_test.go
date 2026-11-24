@@ -291,6 +291,17 @@ func TestRestartOfQueuedSessionDeliversTheBriefOnce(t *testing.T) {
 	if err := kill(); err != nil {
 		t.Fatal(err)
 	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		n := findByTitle(loadStore(t, profile), inst.Title)
+		if n == nil || !n.Exists() {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if n := findByTitle(loadStore(t, profile), inst.Title); n != nil && n.Exists() {
+		t.Fatalf("session %q still exists 15 s after Kill", inst.Title)
+	}
 	if _, res := Invoke[SessionStartOut](context.Background(), testRegistry(t, Deps{}), IDSessionStart, SessionStartIn{Profile: profile, Session: inst.Title, NoWait: true}); res.Err != nil {
 		t.Fatal(res.Err)
 	}

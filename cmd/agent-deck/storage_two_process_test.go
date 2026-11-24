@@ -100,7 +100,7 @@ exit 0
 				// can prove is Agent Deck's is refused rather than recorded
 				// stopped, and this scenario is about the row, not tmux.
 				extraEnv = []string{"STORAGE_NO_TMUX_SESSIONS=1"}
-				b, bOut = start("", "rm", "shared")
+				b, bOut = start("", "rm", "shared", "--force") // the shim tmux reports it live
 			case "new addition":
 				b, bOut = start("", "add", home, "--title", "bob", "--no-parent", "--json")
 			}

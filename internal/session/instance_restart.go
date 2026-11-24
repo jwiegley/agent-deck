@@ -1017,7 +1017,7 @@ func (i *Instance) restartWithTransition(transition *runtimeTransitionAuthority,
 
 		// If no session ID, start async detection
 		if i.CodexSessionID == "" {
-			go i.detectCodexSessionAsync()
+			i.startCodexDetection()
 		}
 
 		sessionLog.Info("restart_codex_respawn_succeeded")
@@ -1201,6 +1201,8 @@ fallbackRecreate:
 			command = i.buildClaudeCommand(i.Command)
 		case i.Tool == "gemini":
 			command = i.buildGeminiCommand(i.Command)
+		case i.Tool == "antigravity":
+			command = i.buildEnvSourceCommand() + i.antigravityCommand()
 		case i.Tool == "opencode":
 			command = i.buildOpenCodeCommand(i.Command)
 			// Record start time for async session ID detection
@@ -1329,7 +1331,7 @@ fallbackRecreate:
 
 	// Start async session ID detection for Codex (if no ID yet)
 	if IsCodexCompatible(i.Tool) && i.CodexSessionID == "" {
-		go i.detectCodexSessionAsync()
+		i.startCodexDetection()
 	}
 
 	// Start as WAITING - will go GREEN on next tick if Claude shows busy indicator
@@ -1574,6 +1576,12 @@ func (i *Instance) CanRestart() bool {
 		if i.deepSeekPromptDelivery() == DeepSeekPromptCommandLine {
 			return strings.TrimSpace(i.DeepSeekTask) != ""
 		}
+		return true
+	}
+
+	// Antigravity restarts with its stored command, including any explicit
+	// --conversation flag. Without one, it starts a fresh conversation.
+	if i.Tool == "antigravity" {
 		return true
 	}
 

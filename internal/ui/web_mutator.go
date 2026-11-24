@@ -56,6 +56,7 @@ type webDeletedEntry struct {
 	instance    *session.Instance
 	deletedAt   time.Time
 	deleteToken uint64
+	prev        undoPrevState // state before the delete, restored by an undo
 }
 
 // NewWebMutator returns a WebMutator backed by the given Home. The undo
@@ -266,7 +267,7 @@ func (m *WebMutator) StartSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 	token := m.h.beginSessionTransitionFor(inst)
 	defer m.h.finishSessionTransition(inst.ID, token)
@@ -296,7 +297,7 @@ func (m *WebMutator) StopSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 	// KillCaptured reserves the runtime before the kill and commits stopped
 	// through the status authority, so the daemon's error sample of this kill
@@ -319,7 +320,7 @@ func (m *WebMutator) RestartSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 	token := m.h.beginSessionTransitionFor(inst)
 	defer m.h.finishSessionTransition(inst.ID, token)
@@ -359,9 +360,10 @@ func (m *WebMutator) DeleteSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 
+	prev := captureUndoState(inst)
 	storage, err := session.NewStorageWithProfile(m.h.profile)
 	if err != nil {
 		return fmt.Errorf("open storage: %w", err)
@@ -381,6 +383,7 @@ func (m *WebMutator) DeleteSession(id string) error {
 	clearPending := func() { _ = storage.ClearPendingDeleteSweep(id) }
 
 	selection := inst.CaptureRuntimeSelection()
+	prev.status = session.Status(selection.State.Status)
 	deletedIncarnation := inst.PersistenceIncarnation()
 	var deleteToken uint64
 	if m.h.IsHeadless() {
@@ -413,7 +416,7 @@ func (m *WebMutator) DeleteSession(id string) error {
 	// session's pending inbox events.
 	session.PublishSessionClosed(storage.Profile(), id, session.SessionClosedRemoved)
 	inst.RecordTelemetryEndFrom(telemetry.EndDelete, telemetry.SurfaceWeb)
-	m.pushUndo(inst, deleteToken)
+	m.pushUndo(inst, deleteToken, prev)
 	return nil
 }
 
@@ -433,7 +436,7 @@ func (m *WebMutator) CloseSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 	if err := inst.KillCaptured(inst.CaptureRuntimeSelection()); err != nil {
 		return err
@@ -454,7 +457,12 @@ func (m *WebMutator) ArchiveSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
+	}
+	// Like `agent-deck session archive`: archiving twice is an error, not a
+	// second success.
+	if inst.IsArchived() {
+		return fmt.Errorf("session is already archived: %s", id)
 	}
 	selection := inst.CaptureRuntimeSelection()
 	runtime, err := inst.KillCapturedRuntime(selection)
@@ -485,7 +493,7 @@ func (m *WebMutator) UnarchiveSession(id string) error {
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return fmt.Errorf("session not found: %s", id)
+		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 	m.h.instancesMu.Lock()
 	if !inst.IsArchived() {
@@ -577,6 +585,9 @@ func (m *WebMutator) restoreDeleted(entry webDeletedEntry) (string, error) {
 	if m.beforeUndoInsertFn != nil {
 		m.beforeUndoInsertFn()
 	}
+	if !entry.prev.wantsRestart() {
+		entry.instance.SetStatusThreadSafe(entry.prev.status)
+	}
 	seed, err := storage.ReinsertDeletedSession(entry.instance)
 	if err != nil {
 		if !m.h.IsHeadless() && errors.Is(err, session.ErrSessionAlreadyExists) {
@@ -584,8 +595,13 @@ func (m *WebMutator) restoreDeleted(entry webDeletedEntry) (string, error) {
 		}
 		return "", fmt.Errorf("seed session: %w", err)
 	}
-	runtime, restartErr := m.restartRuntime(entry.instance)
-	_, restartErr, warning := m.consumeRuntime(entry.instance, runtime, restartErr)
+	runtime := entry.instance.RuntimeState()
+	var restartErr error
+	warning := ""
+	if entry.prev.wantsRestart() {
+		runtime, restartErr = m.restartRuntime(entry.instance)
+		_, restartErr, warning = m.consumeRuntime(entry.instance, runtime, restartErr)
+	}
 	if restartErr != nil {
 		rollbackErr := rollbackWebSeed(storage, seed, fmt.Errorf("restart session: %w", restartErr))
 		if !m.h.IsHeadless() && (errors.Is(rollbackErr, statedb.ErrRuntimeGenerationConflict) ||
@@ -627,7 +643,7 @@ func (m *WebMutator) restoreDeleted(entry webDeletedEntry) (string, error) {
 // capped at 10 entries (FIFO eviction) to bound memory. Entries past the undo
 // window, or evicted by the cap, can no longer be undone: their deletes are
 // final and the deferred inbox and notify-state sweep (#910) runs for them.
-func (m *WebMutator) pushUndo(inst *session.Instance, deleteToken uint64) {
+func (m *WebMutator) pushUndo(inst *session.Instance, deleteToken uint64, prev undoPrevState) {
 	// The row is deleted: an undo must re-insert it, not update it.
 	inst.ForgetStorageSnapshot()
 	m.undoMu.Lock()
@@ -648,6 +664,7 @@ func (m *WebMutator) pushUndo(inst *session.Instance, deleteToken uint64) {
 		instance:    inst,
 		deletedAt:   time.Now(),
 		deleteToken: deleteToken,
+		prev:        prev,
 	})
 	if len(m.undoStack) > 10 {
 		final = append(final, m.undoStack[:len(m.undoStack)-10]...)
@@ -749,7 +766,7 @@ func (m *WebMutator) ForkSession(id string) (string, error) {
 	parent := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if parent == nil {
-		return "", fmt.Errorf("session not found: %s", id)
+		return "", fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 
 	forked, _, err := parent.CreateForkedInstanceForTool(parent.Title+" (fork)", parent.GroupPath, nil)
@@ -810,7 +827,7 @@ func (m *WebMutator) UpdateSession(id string, updates map[string]string) ([]stri
 	inst := m.h.instanceByID[id]
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
-		return nil, false, fmt.Errorf("session not found: %s", id)
+		return nil, false, fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
 
 	changed := make([]string, 0, len(updates))
@@ -818,6 +835,14 @@ func (m *WebMutator) UpdateSession(id string, updates map[string]string) ([]stri
 	var postCommits []func()
 
 	m.h.instancesMu.Lock()
+	// The CLI's rename guard, before any field is written: a title another
+	// session holds at the same location is refused (*session.TitleConflictError).
+	if title, ok := updates[session.FieldTitle]; ok {
+		if err := session.CheckTitleConflict(m.h.instances, inst, title); err != nil {
+			m.h.instancesMu.Unlock()
+			return nil, false, err
+		}
+	}
 	for field, value := range updates {
 		oldValue, postCommit, err := session.SetField(inst, field, value, nil)
 		if err != nil {
@@ -1101,6 +1126,29 @@ func (m *WebMutator) FinishWorktree(id string, opts menudata.WorktreeFinishOptio
 	worktreeBranch := inst.WorktreeBranch
 	selection := inst.CaptureRuntimeSelection()
 
+	// Same guard as `agent-deck worktree finish` (F9): another session on
+	// this worktree, in this or any other local profile, would be left at a
+	// path that no longer exists.
+	if !opts.Force {
+		m.h.instancesMu.RLock()
+		sharers := session.SessionsSharingWorktree(inst, m.h.instances)
+		m.h.instancesMu.RUnlock()
+		others, oErr := session.WorktreeUsersInOtherProfiles(inst, m.h.profile)
+		if oErr != nil {
+			return menudata.WorktreeFinishResult{}, fmt.Errorf("%w: could not check other profiles for users: %v (set force=true to remove the worktree and branch anyway)",
+				menudata.ErrWorktreeShared, oErr)
+		}
+		sharers = append(sharers, others...)
+		if len(sharers) > 0 {
+			names := make([]string, 0, len(sharers))
+			for _, o := range sharers {
+				names = append(names, "'"+o.Title+"'")
+			}
+			return menudata.WorktreeFinishResult{}, fmt.Errorf("%w: %s (set force=true to remove the worktree and branch anyway)",
+				menudata.ErrWorktreeShared, strings.Join(names, ", "))
+		}
+	}
+
 	backend, err := vcsbackend.Detect(repoRoot)
 	if err != nil {
 		return menudata.WorktreeFinishResult{}, fmt.Errorf("initialize VCS: %w", err)
@@ -1195,8 +1243,11 @@ func (m *WebMutator) FinishWorktree(id string, opts menudata.WorktreeFinishOptio
 	}, nil
 }
 
-// DeleteGroup deletes a group (and its subgroups), moving sessions to the default
-// group. Returns an error if groupPath is the default group.
+// DeleteGroup deletes a group (and its subgroups), moving their sessions to
+// the parent group, or to the default group for a root group
+// (session.GroupTree.DeleteGroupDestination, the CLI's and the TUI's rule).
+// Returns an error if groupPath is the default group and
+// menudata.ErrGroupNotFound when no group has that path.
 func (m *WebMutator) DeleteGroup(groupPath string) error {
 	if groupPath == session.DefaultGroupPath {
 		return fmt.Errorf("cannot delete default group")
@@ -1207,6 +1258,12 @@ func (m *WebMutator) DeleteGroup(groupPath string) error {
 	}
 	defer unlock()
 
+	if m.h.groupTree == nil {
+		return menudata.ErrGroupNotFound
+	}
+	if _, ok := m.h.groupTree.Groups[groupPath]; !ok {
+		return menudata.ErrGroupNotFound
+	}
 	m.h.groupTree.DeleteGroup(groupPath)
 
 	storage, err := session.NewStorageWithProfile(m.h.profile)

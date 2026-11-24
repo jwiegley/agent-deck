@@ -518,6 +518,7 @@ func (i *Instance) observeRuntimeState() (statedb.RuntimeState, bool, error) {
 // receives winner and must return without changing any physical or durable
 // state.
 func (i *Instance) beginRuntimeTransition(fresh bool) (*runtimeTransitionAuthority, *statedb.RuntimeState, error) {
+	localSpawn := spawnGenerationSnapshot(i.ID)
 	observed, _, err := i.observeRuntimeState()
 	if err != nil {
 		return nil, nil, err
@@ -536,6 +537,12 @@ func (i *Instance) beginRuntimeTransition(fresh bool) (*runtimeTransitionAuthori
 	current, durable, err := i.durableRuntimeStateWithIncarnation(incarnation)
 	if err != nil {
 		return fail(err)
+	}
+	if !durable && spawnGenerationSnapshot(i.ID) != localSpawn {
+		// A concurrent local spawn won while this unsaved instance waited.
+		release()
+		winner := current
+		return nil, &winner, nil
 	}
 	db := i.restartPersistenceDB()
 	if durable && db != nil {
