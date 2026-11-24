@@ -76,10 +76,10 @@ COPY='mkdir -p /work && tar -C /src --exclude=./.git --exclude=./.worktrees --ex
 FRESH_DIRS='export HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) XDG_STATE_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d)'
 # shellcheck disable=SC2016 # expanded inside the container, not here
 SCRIPT_GOFMT='out=$(gofmt -l .); if [ -n "$out" ]; then echo "$out"; echo "gofmt: run go fmt ./... to fix the files above"; exit 1; fi'
-SCRIPT_TEST="apt-get update -qq >/dev/null && apt-get install -y -qq tmux zoxide >/dev/null
+SCRIPT_TEST="apt-get update -qq >/dev/null && apt-get install -y -qq bison build-essential curl libevent-dev libncurses-dev libutempter-dev pkg-config zoxide >/dev/null
 useradd --create-home --uid 10001 verify
-$COPY && chown -R verify:verify /work
-exec setpriv --reuid=10001 --regid=10001 --clear-groups env HOME=/home/verify bash -c '
+$COPY && bash /work/scripts/ci-install-tmux.sh /opt/agent-deck-tmux && chown -R verify:verify /work
+exec setpriv --reuid=10001 --regid=10001 --clear-groups env HOME=/home/verify PATH=/opt/agent-deck-tmux/bin:\$PATH bash -c '
 set -euo pipefail
 $FRESH_DIRS
 cd /work

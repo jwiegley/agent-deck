@@ -87,7 +87,9 @@ grep 'VERIFY_STAGE=test ' "$LOG" | grep -q -- 'VERIFY_PKGS=\./\.\.\. ' && pass "
 grep 'VERIFY_STAGE=test ' "$LOG" | grep -q -- '--packages="$VERIFY_PKGS"' && pass "gotestsum gets the packages" || fail "gotestsum does not get the packages"
 grep 'VERIFY_STAGE=test ' "$LOG" | grep -q -- '-race -timeout 20m' && pass "test flags mirror go-test.yml" || fail "test flags differ from go-test.yml"
 grep 'VERIFY_STAGE=lint ' "$LOG" | grep -q 'golangci-lint run' && pass "lint runs golangci-lint run" || fail "lint does not run golangci-lint run"
-
+grep 'VERIFY_STAGE=test ' "$LOG" | grep -q 'scripts/ci-install-tmux.sh' && pass "Docker uses pinned tmux installer" || fail "Docker does not use pinned tmux installer"
+grep 'VERIFY_STAGE=test ' "$LOG" | grep -q 'PATH=/opt/agent-deck-tmux/bin:' && pass "Docker test PATH selects fixed tmux" || fail "Docker test PATH does not select fixed tmux"
+grep -q 'scripts/ci-install-tmux.sh' "$ROOT/.github/workflows/go-test.yml" && pass "CI uses pinned tmux installer" || fail "CI does not use pinned tmux installer"
 # ---- 3. toolchain line wins over the go line
 write_pins 'toolchain go1.26.9'
 run --stages build
