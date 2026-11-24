@@ -266,14 +266,15 @@ jobs:
             go-race-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             go-race-v1-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
 
-      # tmux + zoxide back the session and quick-open picker tests that the
-      # suite exercises for real.
-      - name: Install tmux and zoxide
-        timeout-minutes: 5
+      # tmux <3.6 with utempter can lose SIGCHLD (tmux #4559), leaving
+      # dead panes without exit status. Use the same pinned build as Docker.
+      - name: Install fixed tmux and zoxide
+        timeout-minutes: 10
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y tmux zoxide
-          tmux -V
+          sudo apt-get install -y bison build-essential curl libevent-dev libncurses-dev libutempter-dev pkg-config zoxide
+          bash scripts/ci-install-tmux.sh "$RUNNER_TEMP/agent-deck-tmux"
+          echo "$RUNNER_TEMP/agent-deck-tmux/bin" >> "$GITHUB_PATH"
           zoxide --version
 
       # The shard test checks that the matrix runs every Go test exactly once
@@ -441,8 +442,10 @@ jobs:
           mkdir -p "$NATIVE_SSH_ARTIFACT_DIR"
           id | tee "$NATIVE_SSH_ARTIFACT_DIR/runner-user.txt"
           sudo apt-get update -qq 2>&1 | tee "$NATIVE_SSH_ARTIFACT_DIR/apt-update.log"
-          sudo apt-get install -y --no-install-recommends openssh-server openssh-client tmux python3 2>&1 | tee "$NATIVE_SSH_ARTIFACT_DIR/apt-install.log"
-          dpkg-query -W openssh-server openssh-client tmux python3 > "$NATIVE_SSH_ARTIFACT_DIR/packages.txt"
+          sudo apt-get install -y --no-install-recommends openssh-server openssh-client python3 bison build-essential curl libevent-dev libncurses-dev libutempter-dev pkg-config 2>&1 | tee "$NATIVE_SSH_ARTIFACT_DIR/apt-install.log"
+          dpkg-query -W openssh-server openssh-client python3 > "$NATIVE_SSH_ARTIFACT_DIR/packages.txt"
+          sudo bash scripts/ci-install-tmux.sh /usr/local
+          /usr/local/bin/tmux -V > "$NATIVE_SSH_ARTIFACT_DIR/tmux-version.txt"
       - name: Require real native SSH execution
         timeout-minutes: 18
         run: bash scripts/ci-native-ssh.sh
