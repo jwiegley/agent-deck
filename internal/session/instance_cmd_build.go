@@ -890,9 +890,9 @@ func (i *Instance) buildOpenCodeCommand(baseCommand string) string {
 
 		// If we already have a session ID, use resume with -s flag.
 		// OPENCODE_SESSION_ID is propagated via host-side SetEnvironment after tmux start.
-		if i.OpenCodeSessionID != "" {
-			return envPrefix + fmt.Sprintf("%s -s %s%s",
-				cmd, shellescape.Quote(i.OpenCodeSessionID), extraFlags)
+		if sessionID, sessionDir := i.openCodeSessionLocation(); sessionID != "" {
+			return envPrefix + fmt.Sprintf("%s -s %s%s%s",
+				cmd, shellescape.Quote(sessionID), extraFlags, i.openCodeResumeDirArg(sessionDir))
 		}
 
 		// Start OpenCode fresh - session ID will be captured async after startup
@@ -1336,7 +1336,9 @@ func (i *Instance) antigravityCommand() string {
 }
 
 func (i *Instance) buildAntigravityCommandWithPrompt(prompt string) (string, bool) {
-	command := i.antigravityCommand()
+	// Start from the resume command: an initial message must continue the
+	// bound conversation instead of opening a fresh one beside it.
+	command := i.buildAntigravityResumeCommand()
 	if i.Wrapper != "" || strings.TrimSpace(prompt) == "" {
 		// A wrapper's argv shape is the user's, so the shared post-start
 		// delivery path types the prompt at the composer instead.

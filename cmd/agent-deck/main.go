@@ -28,6 +28,7 @@ import (
 	"github.com/muesli/termenv"
 	"golang.org/x/term"
 
+	"github.com/asheshgoplani/agent-deck/internal/core"
 	"github.com/asheshgoplani/agent-deck/internal/costs"
 	"github.com/asheshgoplani/agent-deck/internal/crashreport"
 	"github.com/asheshgoplani/agent-deck/internal/events"
@@ -48,7 +49,7 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/web"
 )
 
-var Version = "1.16.40" // overridden at build time via -ldflags "-X main.Version=..."
+var Version = "1.16.41" // overridden at build time via -ldflags "-X main.Version=..."
 
 // Table column widths for list command output
 const (
@@ -410,6 +411,22 @@ func printCredsRefreshRemoved() {
 	fmt.Printf("creds-refresh was removed in %s. Disable any old unit with: systemctl --user disable --now agent-deck-creds-refresh. For long-lived logins use: claude setup-token (see https://github.com/asheshgoplani/agent-deck/blob/main/docs/guide/tools.md#vendor-terms-and-logins).\n", credsRefreshRemovedIn)
 }
 
+func enableModifyOtherKeys(w io.Writer, settings session.TmuxSettings) {
+	if settings.ExtendedKeysOff() {
+		return
+	}
+	ui.EnableModifyOtherKeys(w)
+}
+
+func execSelfRestart(w io.Writer, settings session.TmuxSettings, exe string, handoff ui.RestartHandoff) error {
+	// Only extended-keys=off users need the reset (startup skipped enabling it
+	// for them); default users stay byte-identical to main.
+	if settings.ExtendedKeysOff() {
+		ui.DisableModifyOtherKeys(w)
+	}
+	return ui.ExecSelf(exe, handoff)
+}
+
 func main() {
 	processStart := time.Now() // tui.first_frame start (optiming); one clock read
 	// Must run before the first config load (initUpdateSettings below).
@@ -660,6 +677,12 @@ func main() {
 		case "openclaw", "oc":
 			handleOpenClaw(profile, args[1:])
 			return
+		case "voice":
+			handleVoice(profile, args[1:])
+			return
+		case "needs-me":
+			handleNeedsMe(profile, args[1:])
+			return
 		case "remote":
 			handleRemote(profile, args[1:])
 			return
@@ -759,6 +782,9 @@ func main() {
 			return
 		case "hermes-hooks":
 			handleHermesHooks(args[1:])
+			return
+		case "kimi-hooks":
+			handleKimiHooks(args[1:])
 			return
 		case "cursor-hooks":
 			handleCursorHooks(args[1:])
@@ -1030,14 +1056,19 @@ func main() {
 	stopHealth := startRuntimeHealth(profile, healthRole)
 	defer stopHealth()
 
-	// Create storage early to register instance via SQLite
+	// Create storage early to register instance via SQLite. A headless web
+	// server polls no session status, so it does not register: the
+	// notifier reads any fresh heartbeat as a live TUI, stops probing tmux
+	// and misses every child turn end while only the web server runs (#3268).
 	earlyStorage, err := session.NewStorageWithProfile(profile)
 	if err == nil {
 		if db := earlyStorage.GetDB(); db != nil {
 			statedb.SetGlobal(db)
-			if err := db.RegisterInstance(false); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: failed to register runtime writer: %v\n", err)
-				os.Exit(1)
+			if !webHeadless {
+				if err := db.RegisterInstance(false); err != nil {
+					fmt.Fprintf(os.Stderr, "Error: failed to register runtime writer: %v\n", err)
+					os.Exit(1)
+				}
 			}
 		}
 	}
@@ -1210,7 +1241,7 @@ func main() {
 
 	// Start TUI with the specified profile
 	ui.SetProcessStart(processStart)
-	homeModel := ui.NewHomeWithProfileAndMode(profile)
+	homeModel := ui.NewHomeWithProfileAndMode(profile, webHeadless)
 	setTelemetrySignalClose(homeModel.CloseTelemetry)
 	setWatcherEngineSignalStop(homeModel.StopWatcherEngine)
 	setUndoableDeletesSignalFinalize(func() { homeModel.FinalizeUndoableDeletes(3 * time.Second) })
@@ -1339,12 +1370,10 @@ func main() {
 
 		// #1397: in headless mode no bubbletea loop ever populates the Home's
 		// in-memory registry, so the WebMutator must hydrate it from storage on
-		// each mutation. Flag the model so WebMutator.ensureHydrated activates;
-		// otherwise delete/restart/close/group-mutate on pre-existing sessions
-		// fail ("session not found" / empty-sweep guard).
-		if webHeadless {
-			homeModel.SetHeadless(true)
-		}
+		// each mutation. NewHomeWithProfileAndMode flagged the model headless
+		// so WebMutator.ensureHydrated activates; otherwise
+		// delete/restart/close/group-mutate on pre-existing sessions fail
+		// ("session not found" / empty-sweep guard).
 
 		webMutator := ui.NewWebMutator(homeModel)
 		setUndoableDeletesSignalFinalize(func() {
@@ -1433,7 +1462,9 @@ func main() {
 	// v1.3.10 cannot distinguish Shift+Enter from Enter on a fresh launch,
 	// and the "open in new iTerm window" binding shipped in #1077 falls
 	// through to the in-pane attach handler. Plain Enter is unaffected.
-	ui.EnableModifyOtherKeys(os.Stdout)
+	// An explicit extended-keys=off also keeps the outer terminal in legacy
+	// mode; otherwise its modified Unicode keys can be dropped by tmux 3.4.
+	enableModifyOtherKeys(os.Stdout, session.GetTmuxSettings())
 	defer ui.DisableModifyOtherKeys(os.Stdout)
 
 	// Check for atuin pty-proxy incompatibility (#1558).
@@ -1529,7 +1560,7 @@ func main() {
 	// still does there is no TUI to go back to, so say so and exit non-zero.
 	if exe, ok := homeModel.RestartTarget(); ok {
 		maintenanceCancel()
-		if err := ui.ExecSelf(exe, homeModel.RestartHandoff()); err != nil {
+		if err := execSelfRestart(os.Stdout, session.GetTmuxSettings(), exe, homeModel.RestartHandoff()); err != nil {
 			fmt.Fprintf(os.Stderr, "Could not restart in place (%v). Run `agent-deck` again.\n", err)
 			exitCLI(1)
 		}
@@ -1681,10 +1712,10 @@ var commandRegistry = map[string]bool{
 	"group": true, "try": true, "launch": true, "conductor": true,
 	"agents": true, "agent": true,
 	"telegram-doctor": true, "watcher": true, "openclaw": true, "oc": true,
-	"remote": true, "remote-agent": true, "provider": true, "system": true, "worktree": true, "wt": true, "costs": true, "open": true, "switch": true, "todo": true, "ask": true, "browser": true, "file": true, "events": true, "triggers": true, "orders": true, "trace": true, "daemon": true, "usage": true, "web": true, "config": true, "recall": true, "connect": true,
+	"remote": true, "remote-agent": true, "provider": true, "system": true, "worktree": true, "wt": true, "costs": true, "open": true, "switch": true, "todo": true, "ask": true, "browser": true, "file": true, "events": true, "triggers": true, "orders": true, "trace": true, "daemon": true, "usage": true, "web": true, "config": true, "recall": true, "connect": true, "voice": true, "needs-me": true,
 	"uninstall": true, "migrate-paths": true, "hook-handler": true,
 	"codex-notify": true, "hooks": true, "codex-hooks": true, "gemini-hooks": true,
-	"hermes-hooks": true, "cursor-hooks": true, "tmux-hooks": true, "pi-hooks": true, "deepseek": true, "notify-daemon": true,
+	"hermes-hooks": true, "kimi-hooks": true, "cursor-hooks": true, "tmux-hooks": true, "pi-hooks": true, "deepseek": true, "notify-daemon": true,
 	"run-task": true, "inbox": true, "msg": true, "feedback": true, "whats-new": true, "telemetry": true,
 	"debug-dump": true, "version": true, "--version": true, "-v": true,
 	"help": true, "--help": true, "-h": true, "completion": true,
@@ -2121,6 +2152,7 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 	noIdentity := fs.Bool("no-identity", false, "Do not inject the agent-deck session identity block into the harness (global default: [launch] inject_identity)")
 	quickCreate := fs.Bool("quick", false, "Create a quick session with a machine-generated handle; TUI shows Claude's live task description when available")
 	quickCreateShort := fs.Bool("Q", false, "Create a quick session (short)")
+	installCodexHooks := fs.Bool("install-codex-hooks", false, "Install a missing Codex notify hook in the shared Codex home; persists independently of this session")
 	jsonOutput := fs.Bool("json", false, "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
@@ -2195,10 +2227,11 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 
 	// Resume session flag
 	resumeSession := fs.String("resume-session", "", "Claude session ID to resume (skips new session creation)")
-	modelID := fs.String("model", "", "Model ID/version to use for this session (claude, codex, gemini, opencode)")
+	modelID := fs.String("model", "", "Model ID/version to use for this session (claude, codex, gemini, opencode, kimi, antigravity)")
 	effort := fs.String("effort", "", "Reasoning effort for this session (claude: low, medium, high, xhigh, max; codex: minimal, low, medium, high, xhigh, max, ultra)")
-	yoloMode := fs.Bool("yolo", false, "Enable YOLO mode for Gemini, Codex or Hermes sessions")
+	yoloMode := fs.Bool("yolo", false, "Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)")
 	geminiYoloMode := fs.Bool("gemini-yolo", false, "Enable YOLO mode (alias for --yolo)")
+	autoMode := fs.Bool("auto", false, "Kimi only: Never Ask (full auto-approve)")
 	claudeFlags := registerClaudeOptionFlags(fs) // the dialog's Claude Options rows
 
 	// Socket isolation (v1.7.50+, issue #687). Overrides the installation-
@@ -2353,7 +2386,7 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		exitCLI(1)
 	}
 
-	if err := validateCreationOptions(firstNonEmpty(sessionCommandTool, detectTool(sessionCommandInput)), selectedAccount, *modelID, *effort, *yoloMode || *geminiYoloMode, claudeFlags, mcpFlags, pluginFlags, channelFlags, extraArgFlags); err != nil {
+	if err := validateCreationOptions(firstNonEmpty(sessionCommandTool, detectTool(sessionCommandInput)), selectedAccount, *modelID, *effort, *yoloMode || *geminiYoloMode, *autoMode, claudeFlags, mcpFlags, pluginFlags, channelFlags, extraArgFlags); err != nil {
 		NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
@@ -2926,6 +2959,10 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		fmt.Printf("Error: %v\n", err)
 		exitCLI(1)
 	}
+	if err := applyCLIKimiPermissionFlags(newInstance, *yoloMode || *geminiYoloMode, *autoMode, cliFlagWasSet(fs, "yolo", "gemini-yolo"), cliFlagWasSet(fs, "auto")); err != nil {
+		fmt.Printf("Error: %v\n", err)
+		exitCLI(1)
+	}
 	if err := applyCLIClaudeOptionFlags(newInstance, claudeFlags); err != nil {
 		fmt.Printf("Error: %v\n", err)
 		exitCLI(1)
@@ -2963,6 +3000,12 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 	// The (title, location) pair is now taken in the state db; everything below
 	// is per-session setup that no other registration can race with.
 	releaseRegistration()
+
+	if *installCodexHooks {
+		if err := installMissingCodexHooks(newInstance); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Codex hooks: %v\n", err)
+		}
+	}
 
 	autoHints := map[string]string{}
 	if parentInstance != nil {
@@ -3265,7 +3308,7 @@ func handleList(profile string, args []string) {
 		skipsBefore := tmux.CaptureBatchSkips()
 		refresh, cached := session.CLIStatusCandidates(instances)
 		session.RefreshInstancesForCLIStatus(refresh)
-		output, err := buildListJSONRows(storage.Profile(), instances, all, cached)
+		output, err := buildListJSONRows(storage.Profile(), instances, all, cached, core.ReadStatusStamps(storage))
 		statusElapsed := time.Since(statusStarted)
 		tmuxCalls := tmux.SubprocessStarts() - tmuxBefore
 		// #2331: this status pass is the one thing both the poll (`list
@@ -3344,13 +3387,20 @@ func buildListJSON(profileName string, instances []*session.Instance, cachedStat
 	if len(cachedStatus) != 0 {
 		cached = cachedStatus[0]
 	}
-	return buildListJSONRows(profileName, instances, instances, cached)
+	return buildListJSONRows(profileName, instances, instances, cached, nil)
+}
+
+// buildListJSONStamped is buildListJSON with the profile's status-change
+// stamps, so a listing pushed by the remote agent carries waiting_since
+// like a fetched one.
+func buildListJSONStamped(profileName string, instances []*session.Instance, cached map[*session.Instance]bool, stamps map[string]statedb.StatusStamp) ([]byte, error) {
+	return buildListJSONRows(profileName, instances, instances, cached, stamps)
 }
 
 // buildListJSONRows is buildListJSON for a subset of the profile's rows
 // (`list --no-archived`): instances are the rows listed, all the full set
 // their parent paths are recovered from.
-func buildListJSONRows(profileName string, instances, all []*session.Instance, cached map[*session.Instance]bool) ([]byte, error) {
+func buildListJSONRows(profileName string, instances, all []*session.Instance, cached map[*session.Instance]bool, stamps map[string]statedb.StatusStamp) ([]byte, error) {
 	type sessionJSON struct {
 		ID                string `json:"id"`
 		ParentSessionID   string `json:"parent_session_id,omitempty"`
@@ -3393,6 +3443,13 @@ func buildListJSONRows(profileName string, instances, all []*session.Instance, c
 		// apply the local recency filter (session.TimeFilterMode) to this
 		// session, the same way it applies to a local one.
 		LastActivityAt string `json:"last_activity_at,omitempty"`
+		// WaitingSince is when a waiting session's status changed to
+		// waiting, from state.db's status_changes stamp (statedb
+		// ReadStatusChanges); its last activity when it has waited since
+		// before that table existed (core.ListedWaitingSince, the same
+		// value core.SessionRow carries). Absent when the session is not
+		// waiting or the start is unknown (needs-me, docs/voice.md).
+		WaitingSince string `json:"waiting_since,omitempty"`
 		// Viewers are the people attached to the tmux session (the remote
 		// deck's "who else is viewing" indicator reads it from here). A
 		// pointer so "nobody" ([]) and "unknown" (absent: tmux could not be
@@ -3466,6 +3523,7 @@ func buildListJSONRows(profileName string, instances, all []*session.Instance, c
 			IntendedSwitch:    inst.ActiveIntendedSwitchJSON(time.Now()),
 			ConductorName:     inst.ListedConductorName(),
 		}
+		sj.WaitingSince = core.ListedWaitingSince(sj.Status, inst.ID, stamps, inst.DisplayLastActivityTime())
 		if cached[inst] {
 			sj.StatusSource = "cached"
 		} else if tmuxSess := inst.GetTmuxSession(); tmuxSess != nil && tmuxSess.CaptureSkipped() {
@@ -3712,6 +3770,7 @@ func handleRemove(profile string, args []string) {
 	if err := inst.DeleteAndWaitCaptured(selection); err != nil {
 		out.Error(fmt.Sprintf("failed to remove selected runtime: %v", err), ErrCodeInvalidOperation)
 		exitCLI(1)
+		return
 	}
 
 	// Persist only group ordering after the runtime-aware delete; never issue a
@@ -3732,13 +3791,11 @@ func handleRemove(profile string, args []string) {
 		exitCLI(1)
 	}
 
-	// Clean up worktree directory if this is a worktree session, unless
-	// another session in this or another local profile still uses it (#1449,
-	// as the TUI delete does). remove has no --force, so an unreadable other
-	// profile keeps the worktree too.
+	// Preserve a worktree when its session may still be running or another
+	// profile may still use it (#1449).
 	worktreeKept := false
 	if inst.IsWorktree() {
-		worktreeKept, _ = keepSharedWorktree(inst, instances, newWorktreeRemovalGuard(profile), false, *jsonOutput)
+		worktreeKept, _ = keepWorktreeAfterStop(inst, instances, newWorktreeRemovalGuard(profile), nil, false, *jsonOutput)
 	}
 	if inst.IsWorktree() && !worktreeKept {
 		if backend, err := detectAndCreateBackend(inst.WorktreeRepoRoot); err == nil {
@@ -3895,17 +3952,28 @@ func statusInstances(instances []*session.Instance) []*session.Instance {
 	return session.FilterInstancesByArchive(instances, false)
 }
 
-// countByStatus counts sessions by their status
-func countByStatus(instances []*session.Instance) statusCounts {
+func anyStatus(session.Status) bool { return true }
+
+// countByStatus returns the substate of each session wantSubstate accepts, read before the status it can settle.
+func countByStatus(instances []*session.Instance, wantSubstate func(session.Status) bool) (statusCounts, map[*session.Instance]session.Substate) {
 	instances = statusInstances(instances)
 	// Warm tmux pane-title cache + load hook statuses so `status`/`status --json`
 	// reports the same counts the TUI header and /api/menu do (issue #610).
 	// All three leave archived sessions out. Queued differs on purpose: the
 	// TUI folds it into idle, while these counts give it its own bucket.
 	session.RefreshInstancesForCLIStatus(instances)
+	// A count needs live status only; native session discovery belongs to the poller.
+	var pass session.StatusUpdatePass
 	var counts statusCounts
+	var substates map[*session.Instance]session.Substate
+	if wantSubstate != nil {
+		substates = make(map[*session.Instance]session.Substate, len(instances))
+	}
 	for _, inst := range instances {
-		_ = inst.UpdateStatus() // Refresh status from tmux
+		_ = pass.UpdateStatusOnly(inst)
+		if wantSubstate != nil && wantSubstate(inst.Status) {
+			substates[inst] = inst.Substate()
+		}
 		switch summaryBucket(inst.Status) {
 		case session.StatusRunning:
 			counts.running++
@@ -3924,7 +3992,7 @@ func countByStatus(instances []*session.Instance) statusCounts {
 		}
 		counts.total++
 	}
-	return counts
+	return counts, substates
 }
 
 // handleStatus shows session status summary
@@ -4014,76 +4082,78 @@ func handleStatus(profile string, args []string) {
 		return
 	}
 
-	// Count by status
-	counts := countByStatus(instances)
+	type statusSessionJSON struct {
+		ID           string `json:"id"`
+		Title        string `json:"title"`
+		Tool         string `json:"tool"`
+		ModelID      string `json:"model_id,omitempty"`
+		Model        string `json:"model,omitempty"`
+		ModelVersion string `json:"model_version,omitempty"`
+		Status       string `json:"status"`
+		// Added, never renamed: omitempty keeps existing output byte-stable.
+		Substate       string `json:"substate,omitempty"`
+		ExitCode       *int   `json:"exit_code,omitempty"`
+		SubstateDetail string `json:"substate_detail,omitempty"`
+		Path           string `json:"path"`
+
+		// BackgroundWork: see buildListJSON (issue #2473).
+		BackgroundWork *tmux.BackgroundWork `json:"background_work,omitempty"`
+	}
+	type statusJSON struct {
+		Waiting  int                 `json:"waiting"`
+		Running  int                 `json:"running"`
+		Idle     int                 `json:"idle"`
+		Error    int                 `json:"error"`
+		Stopped  int                 `json:"stopped"`
+		Queued   int                 `json:"queued"`
+		Total    int                 `json:"total"`
+		Sessions []statusSessionJSON `json:"sessions,omitempty"`
+	}
+	// Quiet text output prints only the waiting count, so it needs no per-row substate.
+	showRows := (*verbose || *verboseShort) && (*jsonOutput || !(*quiet || *quietShort))
+	var wantSubstate func(session.Status) bool
+	if showRows {
+		wantSubstate = anyStatus
+	}
+	counts, substates := countByStatus(instances, wantSubstate)
+	var rows []statusSessionJSON
+	if *jsonOutput && showRows {
+		for _, inst := range instances {
+			substate, counted := substates[inst]
+			if !counted {
+				continue
+			}
+			sj := statusSessionJSON{
+				ID:             inst.ID,
+				Title:          inst.Title,
+				Tool:           inst.Tool,
+				Status:         StatusString(inst.Status),
+				Substate:       string(substate),
+				ExitCode:       inst.ExitCode(),
+				SubstateDetail: inst.SubstateDetail(),
+				BackgroundWork: inst.BackgroundWorkJSON(),
+				Path:           inst.ProjectPath,
+			}
+			if modelInfo := inst.LaunchModelInfo(); modelInfo.ModelID != "" {
+				sj.ModelID = modelInfo.ModelID
+				sj.Model = modelInfo.ModelID
+				sj.ModelVersion = modelInfo.Version
+			}
+			rows = append(rows, sj)
+		}
+	}
 
 	// Output based on flags
 	if *jsonOutput {
-		type statusSessionJSON struct {
-			ID           string `json:"id"`
-			Title        string `json:"title"`
-			Tool         string `json:"tool"`
-			ModelID      string `json:"model_id,omitempty"`
-			Model        string `json:"model,omitempty"`
-			ModelVersion string `json:"model_version,omitempty"`
-			Status       string `json:"status"`
-			// Substate is the additive Honest-Status-v2 refinement
-			// (model-unavailable, auth-401, idle-at-empty-prompt, running).
-			// ADDED, never renamed: existing fields stay byte-stable; omitempty
-			// so the default "" never appears in output.
-			Substate string `json:"substate,omitempty"`
-			ExitCode *int   `json:"exit_code,omitempty"`
-			// SubstateDetail is free text for the substate (today the codex
-			// usage-limit retry time). Same omitempty contract.
-			SubstateDetail string `json:"substate_detail,omitempty"`
-			Path           string `json:"path"`
-
-			// BackgroundWork: see buildListJSON (issue #2473).
-			BackgroundWork *tmux.BackgroundWork `json:"background_work,omitempty"`
-		}
-		type statusJSON struct {
-			Waiting  int                 `json:"waiting"`
-			Running  int                 `json:"running"`
-			Idle     int                 `json:"idle"`
-			Error    int                 `json:"error"`
-			Stopped  int                 `json:"stopped"`
-			Queued   int                 `json:"queued"`
-			Total    int                 `json:"total"`
-			Sessions []statusSessionJSON `json:"sessions,omitempty"`
-		}
 		resp := statusJSON{
-			Waiting: counts.waiting,
-			Running: counts.running,
-			Idle:    counts.idle,
-			Error:   counts.err,
-			Stopped: counts.stopped,
-			Queued:  counts.queued,
-			Total:   counts.total,
-		}
-		if *verbose || *verboseShort {
-			session.RefreshInstancesForCLIStatus(instances)
-			resp.Sessions = make([]statusSessionJSON, 0, len(instances))
-			for _, inst := range instances {
-				_ = inst.UpdateStatus()
-				substate := string(inst.Substate()) // before Status: see buildListJSON
-				sj := statusSessionJSON{
-					ID:             inst.ID,
-					Title:          inst.Title,
-					Tool:           inst.Tool,
-					Status:         StatusString(inst.Status),
-					Substate:       substate,
-					ExitCode:       inst.ExitCode(),
-					SubstateDetail: inst.SubstateDetail(),
-					BackgroundWork: inst.BackgroundWorkJSON(),
-					Path:           inst.ProjectPath,
-				}
-				if modelInfo := inst.LaunchModelInfo(); modelInfo.ModelID != "" {
-					sj.ModelID = modelInfo.ModelID
-					sj.Model = modelInfo.ModelID
-					sj.ModelVersion = modelInfo.Version
-				}
-				resp.Sessions = append(resp.Sessions, sj)
-			}
+			Waiting:  counts.waiting,
+			Running:  counts.running,
+			Idle:     counts.idle,
+			Error:    counts.err,
+			Stopped:  counts.stopped,
+			Queued:   counts.queued,
+			Total:    counts.total,
+			Sessions: rows,
 		}
 		output, _ := json.Marshal(resp)
 		fmt.Println(string(output))
@@ -4105,7 +4175,7 @@ func handleStatus(profile string, args []string) {
 			for _, inst := range matching {
 				path := FormatPath(inst.ProjectPath)
 				suffix := ""
-				sub := inst.Substate()
+				sub := substates[inst]
 				if lbl := SubstateLabel(sub); lbl != "" {
 					if work := inst.BackgroundWork(); work.InFlight() {
 						lbl += ": " + work.Summary() // issue #2473
@@ -4970,12 +5040,15 @@ func printHelp() {
 	fmt.Println("  tmux-hooks       Manage the window policy hook on the tmux server")
 	fmt.Println("  pi-hooks         Manage pi (pi-coding-agent) hook integration")
 	fmt.Println("  deepseek         Inspect the DeepSeek Harness (dsh) integration")
+	fmt.Println("  kimi-hooks       Manage Kimi Code hook integration")
 	fmt.Println("  group            Manage groups")
 	fmt.Println("  worktree, wt     Manage git worktrees")
 	fmt.Println("  usage            Show remaining provider subscription quota")
 	fmt.Println("  recall           Search every Claude conversation on this machine (docs/recall.md)")
 	fmt.Println("  web              Start TUI with web UI server running alongside")
 	fmt.Println("  connect          Connect an assistant bot (Hermes, Claude, ChatGPT, Telegram...) with a scoped token")
+	fmt.Println("  needs-me         Sessions waiting for you, all profiles + remotes [--json] (docs/voice.md)")
+	fmt.Println("  voice            Voice desk: voice state [--json] (docs/voice.md)")
 	fmt.Println("  remote           Manage remote agent-deck instances")
 	fmt.Println("  provider         List and test sandbox providers (remote add --provider)")
 	fmt.Println("  conductor        Manage conductor meta-agent orchestration")
@@ -5051,6 +5124,9 @@ func printHelp() {
 	fmt.Println("  deepseek status           Show resolved dsh binary, DSH_HOME, profile")
 	fmt.Println("  deepseek profiles         List profiles under $DSH_HOME/profiles")
 	fmt.Println("  deepseek sessions [path]  List dsh sessions recorded for a workspace")
+	fmt.Println("  kimi-hooks install        Install Kimi Code hooks")
+	fmt.Println("  kimi-hooks uninstall      Remove Kimi Code hooks")
+	fmt.Println("  kimi-hooks status         Show Kimi Code hooks install status")
 	fmt.Println()
 	fmt.Println("Group Commands:")
 	fmt.Println("  group list                List all groups")

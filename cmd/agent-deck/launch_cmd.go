@@ -82,6 +82,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	// races the conductor for the bot lock (Telegram 409, dropped messages).
 	inheritTelegramEnv := fs.Bool("inherit-telegram-env", false, "Keep TELEGRAM_* env vars in the child (#1133); off by default to prevent duplicate plugin pollers")
 	noIdentity := fs.Bool("no-identity", false, "Do not inject the agent-deck session identity block into the harness (global default: [launch] inject_identity)")
+	installCodexHooks := fs.Bool("install-codex-hooks", false, "Install a missing Codex notify hook in the shared Codex home; persists independently of this session")
 	jsonOutput := fs.Bool("json", false, "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
@@ -140,14 +141,15 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 
 	// Resume session flag
 	resumeSession := fs.String("resume-session", "", "Claude session ID to resume")
-	modelID := fs.String("model", "", "Model ID/version to use for this session (claude, codex, gemini, opencode)")
+	modelID := fs.String("model", "", "Model ID/version to use for this session (claude, codex, gemini, opencode, kimi, antigravity)")
 	effort := fs.String("effort", "", "Reasoning effort for this session (claude: low, medium, high, xhigh, max; codex: minimal, low, medium, high, xhigh, max, ultra)")
 	account := fs.String("account", "", "Named account slot (uses its per-tool config_dir; overrides AGENTDECK_ACCOUNT)")
-	// Parity with `add` and the New Session dialog: sandbox, YOLO and the
-	// Claude Options rows.
+	// Parity with `add` and the New Session dialog: sandbox, permission
+	// controls and the Claude Options rows.
 	sandbox := fs.Bool("sandbox", false, "Run session in Docker sandbox")
 	sandboxImage := fs.String("sandbox-image", "", "Docker image for sandbox (overrides config default)")
-	yoloMode := fs.Bool("yolo", false, "Enable YOLO mode for Gemini, Codex or Hermes sessions")
+	yoloMode := fs.Bool("yolo", false, "Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)")
+	autoMode := fs.Bool("auto", false, "Kimi only: Never Ask (full auto-approve)")
 	claudeFlags := registerClaudeOptionFlags(fs)
 
 	// Socket isolation (v1.7.50+, issue #687). Same semantics as
@@ -301,7 +303,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	}
 	createNewBranch := *newBranch || *newBranchLong
 
-	if err := validateCreationOptions(firstNonEmpty(sessionCommandTool, detectTool(sessionCommandInput)), selectedAccount, *modelID, *effort, *yoloMode, claudeFlags, mcpFlags, pluginFlags, channelFlags, extraArgFlags); err != nil {
+	if err := validateCreationOptions(firstNonEmpty(sessionCommandTool, detectTool(sessionCommandInput)), selectedAccount, *modelID, *effort, *yoloMode, *autoMode, claudeFlags, mcpFlags, pluginFlags, channelFlags, extraArgFlags); err != nil {
 		NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
@@ -738,6 +740,10 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 		out.Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
+	if err := applyCLIKimiPermissionFlags(newInstance, *yoloMode, *autoMode, cliFlagWasSet(fs, "yolo"), cliFlagWasSet(fs, "auto")); err != nil {
+		out.Error(err.Error(), ErrCodeInvalidOperation)
+		exitCLI(1)
+	}
 	if err := applyCLIClaudeOptionFlags(newInstance, claudeFlags); err != nil {
 		out.Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
@@ -808,6 +814,12 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	// The (title, location) pair is now taken in the state db; the start and
 	// attach below must not hold the lock for other registrations.
 	releaseLaunchRegistration()
+
+	if *installCodexHooks {
+		if err := installMissingCodexHooks(newInstance); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Codex hooks: %v\n", err)
+		}
+	}
 
 	autoHints := map[string]string{hintKeyPurpose: firstLineClipped(initialMessage, derivedPurposeLimit)}
 	if parentInstance != nil {

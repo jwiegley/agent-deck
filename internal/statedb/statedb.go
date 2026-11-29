@@ -849,6 +849,9 @@ func (s *StateDB) migrateOnce() error {
 	if err := migrateTriggerTables(tx); err != nil {
 		return err
 	}
+	if err := migrateStatusChanges(tx); err != nil {
+		return err
+	}
 
 	// Watcher delivery refusals: additive table, SchemaVersion unchanged.
 	if err := migrateWatcherDeliveryRefusals(tx); err != nil {
@@ -2310,6 +2313,15 @@ func (s *StateDB) writeHarnessSessionBinding(id, sessionID, harness string, dete
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
+		// A clear writes 0, not time.Time{}.Unix(): the -62135596800 sentinel
+		// is rejected by the save-path merge as a stale concurrent write.
+		detectedUnix := detectedAt.Unix()
+		if sessionID == "" {
+			detectedUnix = 0
+		} else if detectedAt.IsZero() {
+			detectedAt = time.Now()
+			detectedUnix = detectedAt.Unix()
+		}
 		if _, err := tx.Exec(
 			`UPDATE instances
 			   SET tool_data = json_set(
@@ -2318,7 +2330,7 @@ func (s *StateDB) writeHarnessSessionBinding(id, sessionID, harness string, dete
 			         ?, ?)
 			 WHERE id = ?`,
 			"$."+harness+"_session_id", sessionID,
-			"$."+harness+"_detected_at", detectedAt.Unix(),
+			"$."+harness+"_detected_at", detectedUnix,
 			id,
 		); err != nil {
 			return err
@@ -2327,6 +2339,11 @@ func (s *StateDB) writeHarnessSessionBinding(id, sessionID, harness string, dete
 			if err := upsertSessionLink(tx, id, harness, sessionID, "", true, detectedAt); err != nil {
 				return err
 			}
+		} else if _, err := tx.Exec(
+			`UPDATE session_links SET authoritative = 0 WHERE session_id = ? AND harness = ?`,
+			id, harness,
+		); err != nil {
+			return err
 		}
 		return tx.Commit()
 	})
@@ -2359,6 +2376,18 @@ func (s *StateDB) WriteGeminiSessionBinding(id, sessionID string, detectedAt tim
 // newest conversation in a shared workspace. Empty sessionID clears it.
 func (s *StateDB) WriteHermesSessionBinding(id, sessionID string, detectedAt time.Time) error {
 	return s.writeHarnessSessionBinding(id, sessionID, "hermes", detectedAt)
+}
+
+// WriteKimiSessionBinding records the native id from this instance's SessionStart hook.
+func (s *StateDB) WriteKimiSessionBinding(id, sessionID string, detectedAt time.Time) error {
+	return s.writeHarnessSessionBinding(id, sessionID, "kimi", detectedAt)
+}
+
+// WriteAntigravitySessionBinding records the Antigravity CLI conversation id
+// for an instance inside tool_data and session_links without overwriting
+// unrelated keys. Empty sessionID clears the stored binding.
+func (s *StateDB) WriteAntigravitySessionBinding(id, sessionID string, detectedAt time.Time) error {
+	return s.writeHarnessSessionBinding(id, sessionID, "antigravity", detectedAt)
 }
 
 // WriteGenericSessionBinding persists a custom-tool conversation id

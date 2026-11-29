@@ -255,6 +255,10 @@ func (i *Instance) UpdateHookStatus(status *HookStatus) {
 	switch {
 	case i.Tool == "hermes":
 		i.bindHermesSessionFromHook(sessionID, hookSource, status.Event, status.Platform, status.Cwd, status.UpdatedAt)
+	case i.Tool == "kimi":
+		if !i.bindKimiSessionFromHook(sessionID, hookSource, status.Event, status.ClientType, status.Cwd, status.UpdatedAt) {
+			restoreHook()
+		}
 	case IsClaudeCompatible(i.Tool):
 		if sessionID == i.ClaudeSessionID {
 			// Review finding on #1830: same rationale as the sibling equality
@@ -567,7 +571,7 @@ func (i *Instance) ClearHookStatus() {
 	// this evidence has no other way to survive. Outside i.mu: the SQLite
 	// write can stall on SQLITE_BUSY (see persistLastActivity).
 	i.persistLastActivity(true)
-	if i.Tool == "hermes" {
+	if i.Tool == "hermes" || i.Tool == "kimi" {
 		i.clearHermesHookStatuses()
 		return
 	}
@@ -656,15 +660,28 @@ func (i *Instance) updateOpenCodeSession(force bool) {
 	i.mu.Unlock()
 
 	candidate := i.queryOpenCodeSession()
-	i.publishOpenCodeSessionCandidate(observation, candidate, time.Now())
+	i.applyObservedOpenCodeCandidate(observation, candidate)
 }
 
-func (i *Instance) applyOpenCodeSessionCandidate(candidate string) bool {
+// applyOpenCodeSessionCandidate drops a candidate found for lookedUpFrom once
+// the binding moved on, so a rebind during the lookup wins.
+func (i *Instance) applyOpenCodeSessionCandidate(lookedUpFrom, candidate string) bool {
 	if candidate == "" {
 		return false
 	}
 	observation := i.CaptureRuntimeBindingObservation("opencode")
 
+	if lookedUpFrom != observation.value {
+		logStaleOpenCodeLookup(lookedUpFrom, candidate)
+		return false
+	}
+	return i.applyObservedOpenCodeCandidate(observation, candidate)
+}
+
+func (i *Instance) applyObservedOpenCodeCandidate(observation RuntimeBindingObservation, candidate string) bool {
+	if candidate == "" {
+		return false
+	}
 	if candidate == observation.value {
 		i.publishOpenCodeSessionCandidate(observation, candidate, time.Now())
 		return false

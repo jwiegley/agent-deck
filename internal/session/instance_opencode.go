@@ -76,10 +76,8 @@ func (i *Instance) detectOpenCodeSessionAsync() {
 		}
 
 		observation := i.CaptureRuntimeBindingObservation("opencode")
-		if sessionID := i.queryOpenCodeSession(); sessionID != "" {
-			if !i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
-				return
-			}
+
+		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
 			sessionLog.Debug(
 				"opencode_session_detected",
 				slog.String("session_id", sessionID),
@@ -116,16 +114,13 @@ func (i *Instance) watchForOpenCodeSession() {
 		time.Sleep(pollInterval)
 		attempt++
 
-		if value, _ := i.currentRuntimeBinding("opencode"); value != "" {
+		observation := i.CaptureRuntimeBindingObservation("opencode")
+		if observation.value != "" {
 			sessionLog.Debug("opencode_watcher_already_set")
 			return
 		}
 
-		observation := i.CaptureRuntimeBindingObservation("opencode")
-		if sessionID := i.queryOpenCodeSession(); sessionID != "" {
-			if !i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
-				return
-			}
+		if sessionID := i.queryOpenCodeSession(); sessionID != "" && i.publishOpenCodeSessionCandidate(observation, sessionID, time.Now()) {
 			sessionLog.Debug(
 				"opencode_watcher_detected",
 				slog.String("session_id", sessionID),
@@ -160,6 +155,12 @@ func (i *Instance) publishOpenCodeSessionCandidate(observation RuntimeBindingObs
 		}
 	}
 	return true
+}
+
+func logStaleOpenCodeLookup(lookedUpFrom, sessionID string) {
+	sessionLog.Debug("opencode_session_lookup_stale",
+		slog.String("looked_up_from", lookedUpFrom),
+		slog.String("session_id", sessionID))
 }
 
 type openCodeSessionMetadata struct {
@@ -338,6 +339,11 @@ func (i *Instance) queryOpenCodeSession() string {
 	i.mu.RUnlock()
 
 	sharedService := port == 0 && i.openCodeRejectsV1LaunchFlags()
+	if sharedService && currentID != "" {
+		// A bound 2.x instance never rotates to a sibling, so the only question
+		// is whether its session still exists, wherever session_move put it.
+		return i.queryBoundOpenCodeServiceSession(projectPath, currentID)
+	}
 	var minCreated int64
 	if sharedService && currentID == "" {
 		// The V2 launch command records the ID returned by session.create

@@ -9,9 +9,9 @@ read-only transcript and pane reads named below.
 
 | Need | Command | Gate | Reference |
 | --- | --- | --- | --- |
-| Conversation rows for live and busy sessions | `recall timeline <session> --json [--since c] [--limit N] [--tail N] [--kinds a,b] [--skip-empty-body]`; older pages with `--before <before_cursor> --limit N`; a filtered answer resumes from `next_cursor` (probe `recall_timeline_kinds`) | `[recall] enabled` | docs/recall-timeline.md, "Rows" |
-| First screens of many sessions in one call | `recall timeline --json --tail N --sessions <id1>,<id2>,...` (at most 50); probe `version --json` for `recall_timeline_batch` in `features` | `[recall] enabled` | docs/recall-timeline.md, "First screens in one call" |
-| Live rows, status strip, send states | `recall follow <session> --after <cursor\|end> --jsonl [--status]` | `[recall] enabled` | same |
+| Conversation rows for live and busy sessions | `recall timeline <session> --json [--since c] [--limit N] [--tail N] [--kinds a,b] [--skip-empty-body]`; older pages with `--before <before_cursor> --limit N`; a filtered answer resumes from `next_cursor` (probe `recall_timeline_kinds`) | none locally; `[recall] enabled` for ssh exec/relay | docs/recall-timeline.md, "Rows" |
+| First screens of many sessions in one call | `recall timeline --json --tail N --sessions <id1>,<id2>,...` (at most 50); probe `version --json` for `recall_timeline_batch` in `features` | none locally; `[recall] enabled` for ssh exec/relay | docs/recall-timeline.md, "First screens in one call" |
+| Live rows, status strip, send states | `recall follow <session> --after <cursor\|end> --jsonl [--status]` | none locally; `[recall] enabled` for ssh exec/relay | same |
 | Status transitions without polling | `events follow --json --kind session.status,session.turn` | `[macapp] status_events` (status owners: TUI, notify daemon) | docs/events.md |
 | Transcript growth frames | `session.transcript` on the bus | `[macapp] transcript_events` (notify daemon) | docs/events.md |
 | Browser reports | `open <file\|url> [--session <id\|title>]`, `file bundle <dir\|file> --session <id>` | built-in | docs/macapp-open.md |
@@ -29,6 +29,8 @@ read-only transcript and pane reads named below.
 | Transcript location in listings | `transcript_path`, `claude_session_id` / `codex_session_id` in `list --json` and `remote sessions <name> --json` | none | docs/remote-recall.md |
 | Triggers: what wakes each session | `triggers --json [--session <id\|title>] [--host <remote>\|all]`, live updates with `events follow --json --kind session.trigger` (refetch the list on a frame, debounced); `triggers mute\|unmute <id> --json`, `triggers fires <id> --json`, `triggers run <id> --json`; remotes via `remote <name> triggers --json` (a host that cannot answer is `"unknown"` in `hosts`) | none | docs/triggers.md |
 | Remote conversations, status stream, send states | `remote <name> recall timeline\|follow …`, `remote <name> events follow --jsonl [--since c]`, `remote <name> session send-status <send-id> --json`; a forwarded follow ends (exit 0) when its stdin closes, so hold stdin open | the owner host's own gates | docs/remote-recall.md |
+
+The `[recall] enabled` gate on the rows reads is a transcript-egress default, not an access-control boundary: anyone with a shell on the box can read the transcript file or set `AGENTDECK_LOCAL_READ=1`. docs/recall-timeline.md, "Rows", has the full rule.
 
 ## Queued send
 
@@ -105,7 +107,10 @@ agent-deck session queue cancel 01K5… --json
 {"id":"01K5…","outcome":"cancelled","state":"cancelled", …}
 ```
 
-`session show <id> --json` carries the same `queue` array. Entries are the
+`session show <id> --json` carries the same `queue` array, capped at the newest
+100 entries (still oldest first), with `queue_count` (the total) and
+`queue_truncated`. Pass `--queue-full` for every entry; `session queue list`
+is never capped. Entries are the
 durable queued sends of the session, oldest first, including finished ones
 until they are pruned; `text_preview` is the message with whitespace
 collapsed, at most 120 characters.
@@ -278,7 +283,7 @@ queue never passes it.
 ## Harnesses
 
 `harness list --json` returns one object per harness (claude, codex, gemini,
-opencode, pi, hermes):
+opencode, pi, hermes, kimi):
 
 ```json
 { "name": "codex", "display_name": "Codex", "binary": "codex",
@@ -295,7 +300,9 @@ that order of precedence. `logged_in` reads marker files only, never a
 secret: Claude `.claude.json` `oauthAccount` (or `.credentials.json`) in each
 config dir, Codex `auth.json` in each CODEX_HOME, Gemini `oauth_creds.json`,
 OpenCode and Pi `auth.json`, Hermes `.env`; an API key in the environment
-also counts. `version` comes from `<binary> --version` (3 s timeout). The
+also counts. Kimi has no documented sign-in status command suitable for this
+contract, so its `logged_in` is null rather than guessed from credentials.
+`version` comes from `<binary> --version` (3 s timeout). The
 install/login table is `internal/harness/table.go`, versioned with the
 release; override any entry in config.toml:
 
@@ -372,7 +379,7 @@ account slot (`usage statusline-wrap`, opt out with `[claude] statusline_feed
 `config schema --json` lists every settable key: `key`, `section`, `label`,
 `help`, `type` (bool, int, float, string, enum, list), `values`, `default`,
 `restart_required`, `aliases`. The keys are one per TUI Settings row that
-edits config.toml (theme, default tool, Claude/Gemini/Codex/Hermes options,
+edits config.toml (theme, default tool, Claude/Gemini/Codex/Hermes/Kimi options,
 updates, logs, global search, preview, sync title, maintenance, system
 stats, display, tool picker, interface) plus `recall.enabled`,
 `macapp.plugins`, `macapp.transcript_events`, `macapp.status_events` and

@@ -580,6 +580,10 @@ func createSessionTool(command string) (string, string) {
 		command = session.GetToolCommand("cursor")
 	case "hermes":
 		tool = "hermes"
+	case "kimi":
+		tool = "kimi"
+	case "deepseek":
+		tool = "deepseek"
 	default:
 		if toolDef := session.GetToolDef(command); toolDef != nil {
 			tool = command
@@ -1235,6 +1239,15 @@ func completeForkRuntime(
 	}
 	if toggles.LockTitle {
 		inst.TitleLocked = true
+	}
+
+	// An Antigravity fork resumes a conversation that lives on the parent's
+	// host, so it cannot run inside a Docker sandbox.
+	if toggles.Sandbox && inst.Tool == "antigravity" {
+		if withStateWorktreeCreated {
+			deps.rollback(opts.WorktreeRepoRoot, opts.WorktreePath, opts.WorktreeBranch)
+		}
+		return forkCompletion{}, fmt.Errorf("cannot fork an Antigravity session into a Docker sandbox")
 	}
 
 	// Apply sandbox config to forked instance.

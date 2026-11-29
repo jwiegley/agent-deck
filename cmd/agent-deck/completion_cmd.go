@@ -234,6 +234,8 @@ var completionTree = []completionNode{
 		args: map[string][]argKind{"show": {argAgent}},
 	},
 	{name: "watcher", subs: []string{"import", "create", "start", "stop", "list", "status", "test", "routes", "install-skill"}},
+	{name: "voice", subs: []string{"state"}},
+	{name: "needs-me"},
 	{name: "openclaw", subs: []string{"sync", "bridge", "status", "list", "send"}},
 	{name: "oc", subs: []string{"sync", "bridge", "status", "list", "send"}},
 	{
@@ -250,7 +252,7 @@ var completionTree = []completionNode{
 	},
 	{
 		name: "worktree",
-		subs: []string{"list", "info", "cleanup", "finish", "trust-hooks"},
+		subs: []string{"list", "info", "cleanup", "finish", "checkpoint", "trust-hooks"},
 		args: map[string][]argKind{
 			"info":   {argSession},
 			"finish": {argSession},
@@ -258,7 +260,7 @@ var completionTree = []completionNode{
 	},
 	{
 		name: "wt",
-		subs: []string{"list", "info", "cleanup", "finish", "trust-hooks"},
+		subs: []string{"list", "info", "cleanup", "finish", "checkpoint", "trust-hooks"},
 		args: map[string][]argKind{
 			"info":   {argSession},
 			"finish": {argSession},
@@ -278,6 +280,7 @@ var completionTree = []completionNode{
 	{name: "tmux-hooks", subs: []string{"install", "uninstall", "status"}},
 	{name: "pi-hooks", subs: []string{"install", "uninstall", "status"}},
 	{name: "deepseek", subs: []string{"status", "profiles", "sessions"}},
+	{name: "kimi-hooks", subs: []string{"install", "uninstall", "status"}},
 }
 
 // completionTopLevelNames returns every completable top-level command name,

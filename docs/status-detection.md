@@ -21,13 +21,16 @@ corpus in `internal/tmux/testdata/status_corpus` by `pane_corpus_test.go`.
 | Harness | Live signal (wins while fresh) | Frame cues for running | Frame cues for waiting | Frame cues for error |
 |---|---|---|---|---|
 | claude | Hooks: UserPromptSubmit / PreToolUse → running, Stop / PermissionRequest / Notification(permission) → waiting, SessionEnd → dead. Fresh for 2 min. PreToolUse (synchronous, status only) also covers turns that start without a typed prompt; PostToolUse is not subscribed, so a long tool or a long thinking phase falls back to the pane 2 min after its last hook. See [Claude status hooks](claude-status-hooks.md). | Spinner line `^[✳✽✶✻✢·] Word… (…)`, `esc to interrupt`, Braille spinner in pane title, `Waiting for N background agent to finish` | Bare `❯`, `❯ draft` between the two input-box rules, menu footers (`Enter to select`, `Enter to confirm`, `Allow once`, feedback picker), trust prompt | `API Error: 401`, `Please run /login`, `socket connection closed`, `Crunched for 0s` model-unavailable no-op |
-| codex | `codex-notify` hook: turn start → running (fresh 20 s), turn end → waiting (fresh 5 s). Absent unless `codex-hooks install` ran. Pane title Braille spinner. | `• Word (9m 41s • esc to interrupt)` status line in the live slot (the last `•` block above the `› ` composer, only blank and `  └ …` lines between; `codexLiveStatusLine`), `esc to interrupt` within the last 3 lines, Braille spinner | `› ` composer (`Ask Codex to do anything`), `Press enter to confirm or esc to go back` | Column-0 `■` banners: usage limit, not logged in |
+| codex | `codex-notify` hook: turn start → running (fresh 20 s), turn end → waiting (fresh 5 s). Installed by CLI creation with `--install-codex-hooks` when `notify` is absent, or manually with `codex-hooks install`. Pane title Braille spinner. | `• Word (9m 41s • esc to interrupt)` status line in the live slot (the last `•` block above the `› ` composer, only blank and `  └ …` lines between; `codexLiveStatusLine`), `esc to interrupt` within the last 3 lines, Braille spinner | `› ` composer (`Ask Codex to do anything`), `Press enter to confirm or esc to go back` | Column-0 `■` banners: usage limit, not logged in |
 | gemini | Hooks BeforeAgent / AfterAgent (2 min) | `esc to cancel` | `gemini>`, `Type your message`, line ending in `>` | none |
 | opencode | SSE `/event` stream, TUI only (30 s) | `thinking...`, `generating...`, pulse glyphs `█▓▒░` | `Ask anything`, `enter submit` | none |
 | pi | Hooks turn_start / turn_end (2 min), excluded from the flip debounce | `── ⠹ Working ──` banner, `[subagent]`, `[running]` (a plain `delegate_task` in prose is not a cue) | `pi>`, the `↑… ↓… ` token/cost status line under the composer | none |
 | hermes | Hooks around every LLM/tool call (2 min); gateway health probe every 30 s | Braille spinner anywhere | shell prompt | gateway unreachable |
 | copilot | none | `Thinking`, `Running`, Braille | `copilot>`, `›`, `>` | none |
 | shell / custom | none | opt-in `[status] shell_running_indicator` | `$ `, `# `, `% `, `❯ `, `(y/N)` | none |
+| kimi | Native lifecycle hooks (2 min): SessionStart → waiting; TurnStarted / UserPromptSubmit / PreToolUse / PostToolUse / PostToolUseFailure → running; Stop / Interrupt / PermissionRequest / StopFailure → waiting; SessionEnd → dead. PreToolUse uses the synchronous status-only marker. | Current-turn `🌘 Retrying (n/m)` footer, checked before prompt evidence | `│ >` composer and `Trust this folder?` approval screen | Current-turn `Error: [provider.…]` footer |
+
+Kimi hook samples win for two minutes; missing or stale samples fall back to the same visible-frame classifier used by other harnesses. Post-tool success and failure stay running because only Stop, Interrupt, PermissionRequest, or StopFailure ends the active turn. The normal acknowledgment rule changes waiting to idle after the operator has seen the completed session. Hook installation is consent-based (`kimi-hooks install`); no configuration mutation is required for pane fallback. The pane cues come from sanitized Kimi 2.4.1 frames; classification considers only the current turn so old retry and error text cannot keep a completed prompt busy or red.
 
 ## Precedence inside one frame (GetStatus)
 
@@ -86,6 +89,22 @@ session `running` with substate `background-work`. Transcript-only evidence
 holds for 3 minutes after its newest sighting (redraws, resizes, a capture
 that missed the footer); a workflow row whose task already reported back is
 vetoed.
+
+A background agent that stops while background work of its own still runs
+gets an interim `<task-notification>` (`<status>completed</status>` with the
+note "stopped with background work of its own still running", or the summary
+"is waiting on its own background work"). That notification is not terminal:
+the agent stays pending and its hold restarts at the notification. A footer
+shell counter (which counts the sub-agent's shells too) is that agent
+running, but only within the shell hold below (`[status]
+background_shell_hold`), counted from the interim notification. Seeing the
+counter never refreshes it, as for shells: an agent that started a server
+nobody reaps never notifies again and must not pin the light. With a hold of
+`0` the counter alone keeps it running, as before A5. The wording is matched
+only in Claude Code's own text (the note, and the summary after the agent's
+quoted description), not in the agent's `<result>` or description. The agent's
+later notification without the interim note ends it, and a new Claude
+process (SessionStart startup / resume) ends it too.
 
 Shell rule (A5, 1.16.30; partly reverses #2473 for shells only): a footer
 shell counter with no workflow or agent evidence keeps a Claude session
@@ -215,7 +234,7 @@ running rows out):
   turn that thinks before its first tool keeps the previous Stop's waiting
   until the pane shows a live spinner above the composer or the hook ages out. A Claude turn that redraws without its spinner for more
   than the 6 s grace plus one debounce sample reads as waiting.
-- Codex without `codex-hooks install` is pane-only; its title spinner and the
+- Codex without an installed notify hook is pane-only; its title spinner and the
   `• Working (…)` line are the only running cues.
 - OpenCode is pane-only outside the TUI (the SSE watcher is TUI-owned).
 - Shell prompts that are not a prompt glyph (a `Password:` line) carry no cue.

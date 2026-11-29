@@ -188,12 +188,23 @@ func (s *Session) IsConfigured() bool {
 // environment variable set to the given value, excluding the session named
 // `excludeName`. This prevents duplicate tmux sessions running the same Claude
 // conversation (#596).
+//
+// Profiles can share one tmux server, so a session stamped with a different
+// AGENTDECK_PROFILE than the kept session is never killed, whatever id it
+// carries (#3270). An unstamped (legacy) duplicate is still killed.
 func KillSessionsWithEnvValue(envKey, envValue, excludeName string) {
 	if envValue == "" {
 		return
 	}
 
 	socket := DefaultSocketName()
+	keeperProfile := ""
+	if excludeName != "" {
+		// Reading the whole table tells a missing key from a failed probe.
+		if v, err := runBoundedOutput(socket, "show-environment", "-t", "="+excludeName); err == nil {
+			keeperProfile = sessionEnvironmentValue(string(v), "AGENTDECK_PROFILE")
+		}
+	}
 	// Bounded — see tmuxPollTimeout.
 	out, err := runBoundedOutput(socket, "list-sessions", "-F", "#{session_name}")
 	if err != nil {
@@ -215,6 +226,9 @@ func KillSessionsWithEnvValue(envKey, envValue, excludeName string) {
 		line := strings.TrimSpace(string(val))
 		if idx := strings.IndexByte(line, '='); idx >= 0 {
 			if line[idx+1:] == envValue {
+				if owner := candidateProfile(socket, name); owner != "" && owner != keeperProfile {
+					continue
+				}
 				statusLog.Warn("killing_duplicate_session",
 					slog.String("session", logging.SanitizeValue(name)),
 					slog.String("env_key", logging.SanitizeValue(envKey)),
@@ -226,6 +240,17 @@ func KillSessionsWithEnvValue(envKey, envValue, excludeName string) {
 			}
 		}
 	}
+}
+
+// candidateProfile returns the AGENTDECK_PROFILE stamped on a session, or ""
+// when it has none. A failed read returns a sentinel no profile can equal, so
+// an unverifiable session is kept rather than killed.
+func candidateProfile(socket, name string) string {
+	out, err := runBoundedOutput(socket, "show-environment", "-t", "="+name)
+	if err != nil {
+		return "\x00unverified"
+	}
+	return sessionEnvironmentValue(string(out), "AGENTDECK_PROFILE")
 }
 
 // KillLowerGenerationSessions removes only proved older runtimes for one
@@ -317,19 +342,35 @@ func (s *Session) UnsetEnvironment(key string) error {
 // cache. Reading the whole environment distinguishes a missing key (empty,
 // nil) from a failed probe; ownership discovery must not guess after failure.
 func (s *Session) ReadEnvironment(key string) (string, error) {
+	output, err := s.readSessionEnvironment(s.TmuxName())
+	return sessionEnvironmentValue(output, key), err
+}
+
+// ReadAgentDeckIdentity reads the owner and instance ID from one live tmux
+// environment snapshot.
+func (s *Session) ReadAgentDeckIdentity() (profile, id string, err error) {
+	output, err := s.readSessionEnvironment("=" + s.TmuxName())
+	return sessionEnvironmentValue(output, "AGENTDECK_PROFILE"), sessionEnvironmentValue(output, "AGENTDECK_INSTANCE_ID"), err
+}
+
+func (s *Session) readSessionEnvironment(target string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	output, err := commandOutput(s.tmuxCmdContext(ctx, "show-environment", "-t", s.TmuxName()))
+	output, err := commandOutput(s.tmuxCmdContext(ctx, "show-environment", "-t", target))
 	if err != nil {
 		return "", err
 	}
+	return string(output), nil
+}
+
+func sessionEnvironmentValue(output, key string) string {
 	prefix := key + "="
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		if strings.HasPrefix(line, prefix) {
-			return strings.TrimPrefix(line, prefix), nil
+			return strings.TrimPrefix(line, prefix)
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // GetEnvironment gets an environment variable from this tmux session.

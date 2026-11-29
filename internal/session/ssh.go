@@ -591,8 +591,21 @@ func (r *SSHRunner) consumeLastStderr() []byte {
 // PTY in sync when the local terminal is resized, and sends SIGWINCH to
 // self on detach so Bubble Tea re-queries the terminal size.
 func (r *SSHRunner) Attach(sessionID string) error {
+	return r.AttachWithShell(sessionID, "")
+}
+
+// AttachWithShell optionally opens a tmux split or window on the remote before attaching.
+func (r *SSHRunner) AttachWithShell(sessionID, shellMode string) error {
+	args := []string{"session", "attach"}
+	switch shellMode {
+	case ShellSplitTmux, ShellSplitWindow:
+		args = append(args, "--shell="+shellMode)
+	case "":
+	default:
+		return fmt.Errorf("invalid shell mode %q: expected tmux or window", shellMode)
+	}
 	done := optiming.StartResult("remote.attach")
-	cmd, transport, err := r.attachCommand("session", "attach", sessionID)
+	cmd, transport, err := r.attachCommand(append(args, sessionID)...)
 	if err != nil {
 		done(true)
 		return err
@@ -1172,6 +1185,10 @@ func (r *SSHRunner) FallbackUpdate(ctx context.Context) ([]byte, error) {
 // buildRemoteCommand safely quotes each argument for execution through the remote shell.
 func (r *SSHRunner) buildRemoteCommand(args ...string) string {
 	parts := []string{shellQuote(r.AgentDeckPath)}
+	if marksRemoteServed(args) {
+		// The box applies its own [recall] enabled to a relayed transcript read.
+		parts = append([]string{"env", RemoteServedEnv + "=1"}, parts...)
+	}
 	if r.Profile != "" && r.Profile != "default" {
 		parts = append(parts, "-p", shellQuote(r.Profile))
 	}
@@ -1179,6 +1196,15 @@ func (r *SSHRunner) buildRemoteCommand(args ...string) string {
 		parts = append(parts, shellQuote(arg))
 	}
 	return strings.Join(parts, " ")
+}
+
+// RemoteServedEnv marks a command the relay runs on a remote box for
+// `recall timeline|follow`; the box then refuses it when its own [recall]
+// enabled is false. An older box ignores the variable.
+const RemoteServedEnv = "AGENTDECK_FROM_REMOTE"
+
+func marksRemoteServed(args []string) bool {
+	return len(args) >= 2 && args[0] == "recall" && (args[1] == "timeline" || args[1] == "follow")
 }
 
 // remoteArgv is buildRemoteCommand's command as unquoted argv.
@@ -1283,6 +1309,10 @@ func (r *SSHRunner) recordStatsSupport(supported bool) {
 
 // parseRemoteSessions decodes `list --json` output; empty or non-JSON output
 // (an older remote, or "No sessions found") is an empty list, not an error.
+// ErrRemoteSessionsParse marks a remote `list --json` reply that is not
+// valid JSON (callers test it with errors.Is, never by the message text).
+var ErrRemoteSessionsParse = errors.New("failed to parse remote sessions")
+
 func parseRemoteSessions(output []byte) ([]RemoteSessionInfo, error) {
 	trimmed := bytes.TrimSpace(output)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
@@ -1290,7 +1320,7 @@ func parseRemoteSessions(output []byte) ([]RemoteSessionInfo, error) {
 	}
 	var sessions []RemoteSessionInfo
 	if err := json.Unmarshal(trimmed, &sessions); err != nil {
-		return nil, fmt.Errorf("failed to parse remote sessions: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrRemoteSessionsParse, err)
 	}
 	// The remote's titles and groups are rendered in the TUI; an older or
 	// compromised remote may send them with control characters.
@@ -2589,6 +2619,10 @@ func (r *SSHRunner) LastInstallReport() string { return r.installReport }
 // See the README "Remote Instances" section for the documented assumption.
 func (r *SSHRunner) sshConnOpts() []string {
 	opts := sessionSSHConnOpts()
+	// The poll listing of a large fleet is ~645KB of JSON that compresses
+	// ~10x (~60KB); on a slow link the raw transfer alone can exhaust the
+	// 30s poll bound. Compression is cheap on the text this runner moves.
+	opts = append(opts, "-o", "Compression=yes")
 	if r.sshConfig != "" {
 		// A provider sandbox's own ssh_config (HostName, Port, key,
 		// known_hosts), with its own mux socket so it never rides another
@@ -2760,6 +2794,10 @@ type RemoteAddOptions struct {
 	ExtraArgs []string
 	// Yolo enables YOLO mode for Gemini or Codex (--yolo).
 	Yolo bool
+	// KimiPermissionMode forwards a Kimi session's permission mode as
+	// --yolo=false (always-ask), --yolo (ask-when-needed), or --auto
+	// (never-ask). Empty = remote default.
+	KimiPermissionMode string
 	// WorktreeBranch creates the session in a git worktree for this branch on
 	// the server (-w); the branch is created there when it does not exist.
 	WorktreeBranch string
@@ -2855,6 +2893,14 @@ func remoteAddArgs(o RemoteAddOptions) ([]string, error) {
 		args = append(args, fmt.Sprintf("--yolo=%t", *o.YoloOverride))
 	} else if o.Yolo {
 		args = append(args, "--yolo")
+	}
+	switch o.KimiPermissionMode {
+	case KimiPermissionAlwaysAsk:
+		args = append(args, "--yolo=false")
+	case KimiPermissionAskWhenNeeded:
+		args = append(args, "--yolo")
+	case KimiPermissionNeverAsk:
+		args = append(args, "--auto")
 	}
 	if flags := o.ClaudeOptions; flags != nil {
 		args = append(args, fmt.Sprintf("--skip-permissions=%t", flags.SkipPermissions), fmt.Sprintf("--auto-mode=%t", flags.AutoMode), fmt.Sprintf("--chrome=%t", flags.UseChrome), fmt.Sprintf("--teammate-mode=%t", flags.UseTeammateMode))
@@ -3189,6 +3235,11 @@ type RemoteSessionInfo struct {
 	// "" — see LastActivity below.
 	LastActivityAt string `json:"last_activity_at,omitempty"`
 
+	// WaitingSince is the remote's `list --json` waiting_since: when a
+	// waiting session's status changed to waiting (its state.db stamp).
+	// "" when not waiting, not recorded, or the remote is too old to send it.
+	WaitingSince string `json:"waiting_since,omitempty"`
+
 	// Viewers are the terminals attached to the session on the remote (its
 	// `list --json` viewers field): the "who else is viewing" indicator for
 	// a remote row. nil means the remote did not say (an agent-deck older
@@ -3203,6 +3254,11 @@ type RemoteSessionInfo struct {
 	// session, or a remote too old to send the key, decodes to "" and the
 	// row renders flat.
 	ParentSessionID string `json:"parent_session_id,omitempty"`
+
+	// ConductorName is the remote's `list --json` conductor_name: set for a
+	// conductor session (from its conductor flag, so it survives a rename).
+	// "" for other sessions and from a remote too old to send it.
+	ConductorName string `json:"conductor_name,omitempty"`
 
 	// Favorite is the remote session's favourite flag, as `list --json` on
 	// the remote reports it, so a remote favourite reaches the controller

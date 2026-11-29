@@ -42,11 +42,18 @@ func sessionShowStatusFields(inst *session.Instance) map[string]interface{} {
 }
 
 // handleSessionShow shows session details
+// showQueueCap bounds the "queue" array of `session show --json`. A conductor
+// can accumulate thousands of finished sends (one had 14,929, 4.2 MB). The
+// newest entries are kept, still oldest first; queue_count has the total and
+// --queue-full or `session queue list` returns everything.
+const showQueueCap = 100
+
 func handleSessionShow(profile string, args []string) {
 	fs := flag.NewFlagSet("session show", flag.ContinueOnError)
 	jsonOutput := fs.Bool("json", false, "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
+	queueFull := fs.Bool("queue-full", false, fmt.Sprintf("With --json, list every queued send instead of the newest %d (see 'session queue list')", showQueueCap))
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session show [id|title] [options]")
@@ -169,7 +176,13 @@ func handleSessionShow(profile string, args []string) {
 			out.Error(fmt.Sprintf("cannot list queued sends: %v", err), ErrCodeInvalidOperation)
 			exitCLI(1)
 		}
+		total := len(queue)
+		if !*queueFull && total > showQueueCap {
+			queue = queue[total-showQueueCap:]
+		}
 		jsonData["queue"] = queue
+		jsonData["queue_count"] = total
+		jsonData["queue_truncated"] = len(queue) < total
 	}
 	for k, v := range statusFields {
 		jsonData[k] = v
@@ -222,6 +235,9 @@ func handleSessionShow(profile string, args []string) {
 	}
 	if inst.Tool == "opencode" {
 		jsonData["opencode_session_id"] = inst.OpenCodeSessionID
+	}
+	if inst.Tool == "antigravity" {
+		jsonData["antigravity_session_id"] = inst.AntigravitySessionID
 	}
 	if session.IsClaudeCompatible(inst.Tool) {
 		jsonData["claude_session_id"] = inst.ClaudeSessionID
@@ -475,6 +491,7 @@ func handleSessionSet(profile string, args []string) {
 		fmt.Println("  claude-session-id  Claude conversation ID")
 		fmt.Println("  favorite           Favourite flag: true or false (favorite in list/show --json)")
 		fmt.Println("  gemini-session-id  Gemini conversation ID")
+		fmt.Println("  antigravity-session-id  Antigravity CLI conversation ID (empty clears and starts fresh)")
 		fmt.Println("  tool-session-id    Custom [tools.*] conversation ID (for resume_flag after reboot)")
 		fmt.Println("  account            Named account slot (#924) — resolves via [profiles.<account>.claude].config_dir; restart required")
 		fmt.Println("  idle-timeout       Auto-stop after no tmux output for this duration (#1143; Go duration: 30m, 1h, 24h; 0 disables)")

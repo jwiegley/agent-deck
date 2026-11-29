@@ -56,7 +56,7 @@ func seedSession(t *testing.T, storage *session.Storage, existing []*session.Ins
 func newLiveHomeForTest(t *testing.T, profile string) (*Home, *session.Storage) {
 	t.Helper()
 	previousGlobal := statedb.GetGlobal()
-	h := NewHomeWithProfileAndMode(profile)
+	h := NewHomeWithProfileAndMode(profile, false)
 	if h.storage == nil {
 		t.Fatal("live Home storage unavailable")
 	}
@@ -649,7 +649,7 @@ func TestRuntimeLifecycle_WebCreateRollbackPreservesCompetingRuntimeTransition(t
 		return statedb.RuntimeState{}, errors.New("original start failed after competing transition")
 	}
 
-	if _, err := m.CreateSession("seed", "shell", t.TempDir(), "work", "", ""); !errors.Is(err, statedb.ErrRuntimeGenerationConflict) {
+	if _, err := m.CreateSession("seed", "shell", t.TempDir(), "work", "", "", ""); !errors.Is(err, statedb.ErrRuntimeGenerationConflict) {
 		t.Fatalf("CreateSession error = %v, want rollback generation conflict", err)
 	}
 	if createdID == "" {

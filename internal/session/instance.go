@@ -128,6 +128,7 @@ const (
 // Instance represents a single agent/shell session
 type Instance struct {
 	storageSnapshot *instanceStorageSnapshot
+	storageProfile  string // The profile that loaded this row.
 
 	ID          string `json:"id"`
 	Title       string `json:"title"`
@@ -318,12 +319,50 @@ type Instance struct {
 	GeminiModel      string                  `json:"gemini_model,omitempty"`     // Active model for this session
 	GeminiAnalytics  *GeminiSessionAnalytics `json:"gemini_analytics,omitempty"` // Per-session analytics
 
+	// Antigravity CLI integration. Persisted in the tool_data extras zone
+	// (antigravity.go), so no schema change is needed and older binaries
+	// carry it forward untouched.
+	AntigravitySessionID        string          `json:"-"`
+	AntigravityDetectedAt       time.Time       `json:"-"`
+	AntigravityStartedAt        int64           `json:"-"` // Unix millis when Antigravity started (for session matching, not persisted)
+	lastAntigravityScanAt       time.Time       // Rate-limits ~/.gemini/antigravity-cli metadata scans
+	antigravitySessionCleared   bool            // Set on explicit SetField clear so sticky merge clears it
+	antigravityForkParentID     string          // Source conversation of a fork whose child has not bound its own ID
+	antigravityPendingID        string          // Workspace candidate awaiting a second observation
+	antigravityPendingAt        time.Time       // When antigravityPendingID was first seen
+	antigravityBindingPending   bool            // Bound in memory but not yet written to SQLite
+	antigravityBindingRetries   int             // Failed SQLite writes, for retry backoff
+	antigravityBindingRetryAt   time.Time       // Earliest next retry for a failed binding write
+	antigravityOwnedLoggedID    string          // Sibling-owned candidate already logged (avoids per-scan noise)
+	antigravityFailClosedLogged map[string]bool // Fail-closed causes already warned about (once per cause)
+	// antigravityBlockedAt holds recent blocking answers of the all-profile
+	// scan (owned elsewhere / ambiguous / lookup failed), so a stuck unbound
+	// session does not reopen every profile DB on each scan. Never holds "free".
+	antigravityBlockedAt map[string]time.Time
+	// antigravityForkKnownIDs snapshots the workspace conversations that existed
+	// before /fork, so status polling cannot adopt a sibling while the child's
+	// own conversation is still being created.
+	antigravityForkKnownIDs map[string]bool
+	antigravityForkSentAt   time.Time // When /fork was sent; only newer conversations can be the child
+	// antigravitySyncMu serializes discovery and its tmux/SQLite writes, so a
+	// slower scan cannot publish an older binding after a newer one.
+	antigravitySyncMu sync.Mutex
+
 	// OpenCode CLI integration
 	OpenCodeSessionID  string    `json:"opencode_session_id,omitempty"`
 	OpenCodeDetectedAt time.Time `json:"opencode_detected_at,omitempty"`
 	OpenCodeStartedAt  int64     `json:"-"`                       // Unix millis when we started OpenCode (for session matching, not persisted)
 	OpenCodePort       int       `json:"opencode_port,omitempty"` // Localhost port of OpenCode's event server (issue #1614); 0 = none
 	lastOpenCodeScanAt time.Time // Rate-limits OpenCode session-discovery scans
+
+	// OpenCodeSessionDir is where the 2.x session openCodeSessionDirID lives;
+	// it differs from ProjectPath once the session moved (session_move). Read
+	// it through openCodeSessionDir, which drops it after any rebind.
+	OpenCodeSessionDir   string `json:"opencode_session_dir,omitempty"`
+	openCodeSessionDirID string
+	// Lookups can overlap; only a later-started one may replace the directory.
+	openCodeDirLookupsStarted uint64
+	openCodeSessionDirLookup  uint64
 
 	// Codex CLI integration
 	CodexSessionID  string    `json:"codex_session_id,omitempty"`
@@ -370,6 +409,10 @@ type Instance struct {
 	hermesStartFresh   bool
 	hermesBoundAt      time.Time
 	hermesLastRejected string
+
+	// KimiSessionID is bound only by this instance's own SessionStart hook.
+	KimiSessionID string `json:"-"`
+	kimiBoundAt   time.Time
 
 	// DeepSeek Harness integration. dsh exports no session ID (no env var, no
 	// hook, no `sessions list` subcommand), so agent-deck discovers it from the
@@ -1871,6 +1914,7 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	// Build command based on tool type
 	// Priority: claude-compatible (built-in + custom wrapping claude) → built-in tools → custom tools → raw command
 	var command string
+	var antigravityTmuxFork bool
 	switch {
 	case IsClaudeCompatible(i.Tool):
 		// #745 fork guard: a fork target arrives here with a pre-built
@@ -1917,7 +1961,17 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	case i.Tool == "gemini":
 		command = i.buildGeminiCommand(i.Command)
 	case i.Tool == "antigravity":
-		command = i.buildEnvSourceCommand() + i.antigravityCommand()
+		i.AntigravityStartedAt = time.Now().UnixMilli()
+		if i.IsForkAwaitingStart {
+			command = i.buildEnvSourceCommand() + i.consumeForkStartCommand()
+			antigravityTmuxFork = true
+			sessionLog.Info("resume: none reason=fork_awaiting_start",
+				slog.String("instance_id", i.ID),
+				slog.String("path", i.ProjectPath),
+				slog.String("reason", "fork_awaiting_start"))
+			break
+		}
+		command = i.buildEnvSourceCommand() + i.buildAntigravityResumeCommand()
 	case i.Tool == "copilot":
 		command = buildCopilotCommand(i)
 		// Record start time for session ID detection (Unix millis)
@@ -1993,6 +2047,12 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		}
 		i.preferHermesOwnedSessionForStart()
 		command = i.buildHermesCommand(i.Command)
+	case i.Tool == "kimi":
+		if _, err := i.seedHermesHookGeneration("waiting", false); err != nil {
+			return err
+		}
+		i.prepareKimiResume()
+		command = i.buildKimiCommand(i.Command)
 	case i.Tool == "deepseek":
 		// The headless profile answers one task and exits, so a plain Start()
 		// must replay a recorded task or refuse — `dsh --profile headless` with
@@ -2050,6 +2110,9 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	}
 	i.retireFastDeathWatchers() // #2805
 	i.setInteractiveShellLaunchEnv()
+	if antigravityTmuxFork {
+		i.captureAntigravityForkKnownConversations()
+	}
 	noteFreshStart(i, time.Now()) // #2954: before the spawn, so the daemon judges its boot
 	if err := i.tmuxSession.Start(command); err != nil {
 		clearFreshStartToken(i.ID)
@@ -2126,6 +2189,9 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	if i.GeminiSessionID != "" {
 		_ = i.tmuxSession.SetEnvironment("GEMINI_SESSION_ID", i.GeminiSessionID)
 	}
+	if i.AntigravitySessionID != "" {
+		_ = i.tmuxSession.SetEnvironment("ANTIGRAVITY_SESSION_ID", i.AntigravitySessionID)
+	}
 	if i.Tool == "gemini" {
 		yoloVal := "false"
 		if i.GeminiYoloMode != nil && *i.GeminiYoloMode {
@@ -2199,6 +2265,15 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	}
 
 	i.recoverConductorAfterSpawn()
+	if antigravityTmuxFork {
+		forkSentAt := time.Now()
+		i.mu.Lock()
+		i.antigravityForkSentAt = forkSentAt
+		i.mu.Unlock()
+		if err := i.forkAntigravityInPane(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -2298,6 +2373,7 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	// DeepSeek headless profile is the same shape — `dsh --profile headless
 	// "<task>"` IS the whole invocation — so the flag is tool-neutral.
 	promptEmbeddedInCommand := false
+	antigravityTmuxFork := false
 	switch {
 	case i.crossHarnessLaunch != nil:
 		var launchErr error
@@ -2347,6 +2423,16 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	case i.Tool == "gemini":
 		command = i.buildGeminiCommand(i.Command)
 	case i.Tool == "antigravity":
+		if i.IsForkAwaitingStart {
+			command = i.buildEnvSourceCommand() + i.consumeForkStartCommand()
+			antigravityTmuxFork = true
+			i.AntigravityStartedAt = time.Now().UnixMilli()
+			sessionLog.Info("resume: none reason=fork_awaiting_start",
+				slog.String("instance_id", i.ID),
+				slog.String("path", i.ProjectPath),
+				slog.String("reason", "fork_awaiting_start"))
+			break
+		}
 		command, promptEmbeddedInCommand = i.buildAntigravityCommandWithPrompt(message)
 		command = i.buildEnvSourceCommand() + command
 	case i.Tool == "opencode":
@@ -2415,6 +2501,12 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 		}
 		i.preferHermesOwnedSessionForStart()
 		command = i.buildHermesCommand(i.Command)
+	case i.Tool == "kimi":
+		if _, err := i.seedHermesHookGeneration("running", true); err != nil {
+			return err
+		}
+		i.prepareKimiResume()
+		command = i.buildKimiCommand(i.Command)
 	case i.Tool == "deepseek":
 		// Only the headless profile takes a task positionally; an installed
 		// interactive profile gets the prompt typed into its pane by the
@@ -2476,6 +2568,9 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	}
 	i.retireFastDeathWatchers() // #2805
 	i.setInteractiveShellLaunchEnv()
+	if antigravityTmuxFork {
+		i.captureAntigravityForkKnownConversations()
+	}
 	noteFreshStart(i, time.Now()) // #2954, sister path to Start()
 	if err := i.tmuxSession.Start(command); err != nil {
 		clearFreshStartToken(i.ID)
@@ -2528,6 +2623,9 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	}
 	if i.GeminiSessionID != "" {
 		_ = i.tmuxSession.SetEnvironment("GEMINI_SESSION_ID", i.GeminiSessionID)
+	}
+	if i.AntigravitySessionID != "" {
+		_ = i.tmuxSession.SetEnvironment("ANTIGRAVITY_SESSION_ID", i.AntigravitySessionID)
 	}
 	if i.Tool == "gemini" {
 		yoloVal := "false"
@@ -2590,6 +2688,28 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 
 	// Send message synchronously (CLI will wait). Codex may already carry the
 	// prompt as a launch argument, in which case there is nothing to type.
+	if antigravityTmuxFork {
+		var knownBefore map[string]bool
+		if message != "" && !promptEmbeddedInCommand {
+			i.mu.RLock()
+			knownBefore = i.antigravityForkKnownIDs
+			i.mu.RUnlock()
+		}
+		forkSentAt := time.Now()
+		i.mu.Lock()
+		i.antigravityForkSentAt = forkSentAt
+		i.mu.Unlock()
+		if err := i.forkAntigravityInPane(); err != nil {
+			return err
+		}
+		// The ready prompt can return while the parent's composer is still on
+		// screen. Hold the initial message until /fork has produced a child
+		// conversation, or the message lands in the parent.
+		if message != "" && !promptEmbeddedInCommand &&
+			!i.waitForAntigravityForkChild(forkSentAt, knownBefore, antigravityForkChildTimeout) {
+			return i.stopAntigravityForkPane(fmt.Errorf("waiting for the forked Antigravity conversation: /fork did not create a child conversation"))
+		}
+	}
 	if message != "" && !promptEmbeddedInCommand {
 		if err := i.sendMessageWhenReady(message); err != nil {
 			return &RestartPartialSuccessError{
@@ -3352,6 +3472,8 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 		interval = 500 * time.Millisecond
 	case i.Tool == "gemini" && i.GeminiSessionID == "":
 		interval = 500 * time.Millisecond
+	case i.Tool == "antigravity" && i.AntigravitySessionID == "":
+		interval = 500 * time.Millisecond
 	case IsCodexCompatible(i.Tool) && i.CodexSessionID == "":
 		interval = 500 * time.Millisecond
 	}
@@ -3369,6 +3491,9 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 	}
 	if IsCodexCompatible(tool) {
 		i.updateCodexSessionForPass(nil, false, pass)
+	}
+	if tool == "antigravity" {
+		i.UpdateAntigravitySession()
 	}
 	if tool == "opencode" {
 		i.UpdateOpenCodeSession()
@@ -3522,9 +3647,32 @@ func (i *Instance) GetTmuxSession() *tmux.Session {
 	return i.tmuxSession
 }
 
+// OpenShellHere opens a tmux split or window in the session's working directory.
+func (i *Instance) OpenShellHere(mode string) error {
+	ts := i.GetTmuxSession()
+	if ts == nil {
+		return fmt.Errorf("no tmux session for %q", i.Title)
+	}
+	workdir := i.WorktreePath
+	if workdir == "" {
+		workdir = i.ProjectPath
+	}
+	switch mode {
+	case ShellSplitTmux:
+		return ts.SplitShellPane(workdir)
+	case ShellSplitWindow:
+		return ts.NewShellWindow(workdir)
+	default:
+		return fmt.Errorf("invalid shell mode %q: expected tmux or window", mode)
+	}
+}
+
 // SyncTmuxDisplayName updates tmux-rendered UI that reflects the current title.
 func (i *Instance) SyncTmuxDisplayName() {
 	if tmuxSess := i.GetTmuxSession(); tmuxSess != nil && tmuxSess.Exists() {
+		if i.checkRecoveredTmuxOwnership() != nil {
+			return
+		}
 		tmuxSess.DisplayName = i.Title
 		tmuxSess.SetGroupPath(i.GroupPath)
 		tmuxSess.ConfigureStatusBar()
@@ -3598,6 +3746,32 @@ func (i *Instance) GetHermesOptions() *HermesOptions {
 
 // SetHermesOptions stores Hermes-specific options into ToolOptionsJSON.
 func (i *Instance) SetHermesOptions(opts *HermesOptions) error {
+	if opts == nil {
+		i.ToolOptionsJSON = nil
+		return nil
+	}
+	data, err := MarshalToolOptions(opts)
+	if err != nil {
+		return err
+	}
+	i.ToolOptionsJSON = data
+	return nil
+}
+
+// GetKimiOptions returns Kimi-specific options from ToolOptionsJSON, or nil if not set.
+func (i *Instance) GetKimiOptions() *KimiOptions {
+	if len(i.ToolOptionsJSON) == 0 {
+		return nil
+	}
+	opts, err := UnmarshalKimiOptions(i.ToolOptionsJSON)
+	if err != nil {
+		return nil
+	}
+	return opts
+}
+
+// SetKimiOptions stores Kimi-specific options into ToolOptionsJSON.
+func (i *Instance) SetKimiOptions(opts *KimiOptions) error {
 	if opts == nil {
 		i.ToolOptionsJSON = nil
 		return nil

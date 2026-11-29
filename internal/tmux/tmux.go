@@ -300,6 +300,8 @@ func toolForExecutable(base string) string {
 		return "gemini"
 	case "agy", "antigravity":
 		return "antigravity"
+	case "kimi":
+		return "kimi"
 	case "opencode", "opencode2", "open-code":
 		return "opencode"
 	case "codex":
@@ -1647,11 +1649,7 @@ func (s *Session) ExistsCached() bool {
 
 // IsPaneDead returns true if the session's pane process has exited.
 // Uses the cached pane info (refreshed once per tick) for zero-cost lookups.
-// Falls back to a direct tmux query of the session's first window, addressed
-// by ^ rather than index 0 so a user's base-index or pane-base-index cannot
-// make the probe miss (and so read every dead pane as alive). Only the
-// primary pane's line is read (see primaryPaneLine), so the other panes of a
-// split window can neither mask nor fake its exit.
+// On cache miss, query the primary pane of the first window regardless of base-index.
 func (s *Session) IsPaneDead() bool {
 	if info, ok := GetCachedPaneInfo(s.TmuxName()); ok {
 		return info.Dead
@@ -1674,18 +1672,27 @@ func (s *Session) ProbePaneDead() (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hasSessionProbeTimeout)
 	defer cancel()
-	out, err := commandOutput(s.tmuxCmdContext(ctx, "list-panes", "-t", "="+name+":^", "-F", "#{pane_dead}"))
+	out, err := s.primaryPaneFormat(ctx, "#{pane_dead}")
 	if err != nil {
 		return false, err
 	}
-	switch state := primaryPaneLine(string(out)); state {
+	switch out {
 	case "0":
 		return false, nil
 	case "1":
 		return true, nil
 	default:
-		return false, fmt.Errorf("tmux: invalid pane death state %q", state)
+		return false, fmt.Errorf("tmux: invalid pane death state %q", out)
 	}
+}
+
+// primaryPaneFormat expands format for the first pane of the exact-named session, whatever its base-index.
+func (s *Session) primaryPaneFormat(ctx context.Context, format string) (string, error) {
+	out, err := commandOutput(s.tmuxCmdContext(ctx, "list-panes", "-t", "="+s.primaryWindowTarget(), "-F", format))
+	if err != nil {
+		return "", err
+	}
+	return primaryPaneLine(string(out)), nil
 }
 
 // AllPanesDead reports whether every pane of the session is dead
@@ -1758,11 +1765,11 @@ func (s *Session) PaneDeadExitStatus() (int, bool) {
 	// would then be classified without its exit code.
 	ctx, cancel := context.WithTimeout(context.Background(), hasSessionProbeTimeout)
 	defer cancel()
-	out, err := commandOutput(s.tmuxCmdContext(ctx, "list-panes", "-t", "="+s.primaryWindowTarget(), "-F", "#{pane_dead}|#{pane_dead_status}"))
+	out, err := s.primaryPaneFormat(ctx, "#{pane_dead}|#{pane_dead_status}")
 	if err != nil {
 		return 0, false
 	}
-	return parsePaneDeadStatus(string(out))
+	return parsePaneDeadStatus(out)
 }
 
 // parsePaneDeadStatus interprets the "#{pane_dead}|#{pane_dead_status}" line

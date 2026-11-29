@@ -613,11 +613,11 @@ func DiscoverAllTmuxSessions() ([]*Session, error) {
 		// Create session object
 		sess := &Session{
 			Name:        sessionName,
+			SocketName:  socketName,
 			DisplayName: sessionName,
 			WorkDir:     workDir,
 			Created:     created,
 			Command:     command,
-			SocketName:  socketName,
 		}
 
 		// If it's an agent-deck session, clean up the display name

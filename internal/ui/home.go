@@ -552,6 +552,8 @@ type Home struct {
 	pendingHooksPrompt       bool // True if user should be prompted to install Claude hooks
 	claudeHooksBoxShown      bool // The fallback Claude hooks box was shown this run (showClaudeHooksBox)
 	pendingHermesHooksPrompt bool // True if user should be prompted to install Hermes hooks
+	pendingKimiHooksPrompt   bool // True if user should be prompted to install Kimi hooks
+	kimiHooksBoxShown        bool // The Kimi hooks box was shown this run; Esc postpones it until the next run
 
 	// hints is the one-key onboarding hint bar (onboarding_hints.go, ASK-211).
 	hints onboardingHints
@@ -1471,42 +1473,56 @@ func (h *Home) openShellHere(inst *session.Instance) tea.Cmd {
 	if tmuxSess == nil {
 		return nil
 	}
-	workdir := inst.WorktreePath
-	if workdir == "" {
-		workdir = inst.ProjectPath
-	}
-	req := terminal.AttachRequest{
-		Name:       tmuxSess.Name,
-		SocketName: tmuxSess.SocketName,
-	}
 	mode := resolveShellSplitMode()
-	if mode == session.ShellSplitWindow {
-		// Shell as a tmux window (tab) instead of a split pane; attach so
-		// the new window is visible immediately.
-		if err := tmuxSess.NewShellWindow(workdir); err != nil {
-			h.setError(fmt.Errorf("open shell here: %w", err))
-			return nil
-		}
-		return h.attachSession(inst)
-	}
-	if mode == session.ShellSplitITerm {
+	inITerm := mode == session.ShellSplitITerm
+	if inITerm {
 		// Launch iTerm2 split before mutating tmux so a failed osascript
 		// call does not leave an orphaned pane. Issue #1470.
+		req := terminal.AttachRequest{
+			Name:       tmuxSess.Name,
+			SocketName: tmuxSess.SocketName,
+		}
 		if err := h.openInSplitPane(req); err != nil {
 			h.setError(fmt.Errorf("open shell here: iterm split: %w", err))
 			return nil
 		}
-		if err := tmuxSess.SplitShellPane(workdir); err != nil {
-			h.setError(fmt.Errorf("open shell here: %w", err))
-		}
-		return nil
+		mode = session.ShellSplitTmux
 	}
-	// Default (tmux): split first, then attach so the split is visible.
-	if err := tmuxSess.SplitShellPane(workdir); err != nil {
+	if err := inst.OpenShellHere(mode); err != nil {
 		h.setError(fmt.Errorf("open shell here: %w", err))
 		return nil
 	}
+	if inITerm {
+		return nil
+	}
 	return h.attachSession(inst)
+}
+
+func (h *Home) openRemoteShellHere(remoteName, sessionID string) tea.Cmd {
+	mode := resolveShellSplitMode()
+	if mode != session.ShellSplitITerm {
+		return h.attachRemoteSessionWithShell(remoteName, sessionID, mode)
+	}
+	req, ok := buildRemoteAttachRequest(remoteName, sessionID, "")
+	if !ok {
+		h.setError(fmt.Errorf("open shell here: cannot resolve remote %q", remoteName))
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		h.setError(fmt.Errorf("open shell here: locate local agent-deck: %w", err))
+		return nil
+	}
+	// The new terminal creates the remote pane only after iTerm2 has
+	// successfully launched the split, using the normal remote attach flow.
+	req.Remote.LocalCLI = exe
+	req.Remote.LocalProfile = h.profile
+	req.Remote.RemoteName = remoteName
+	req.Remote.LocalShellMode = session.ShellSplitTmux
+	if err := h.openInSplitPane(req); err != nil {
+		h.setError(fmt.Errorf("open shell here: iterm split: %w", err))
+	}
+	return nil
 }
 
 // buildRemoteAttachRequest constructs a terminal.AttachRequest that
@@ -1683,7 +1699,9 @@ func (h *Home) backgroundStatusUpdate() {
 	// tmux server down, no sessions): it is how other instances see this one
 	// as alive, and a primary whose heartbeat goes stale for 30s loses the
 	// allow_multiple=false gate to a second TUI. One UPDATE per tick.
-	if db := statedb.GetGlobal(); db != nil {
+	// A headless web server loads no sessions and polls no status, so it
+	// never heartbeats: the notifier would read it as a live TUI (#3268).
+	if db := statedb.GetGlobal(); db != nil && !h.headless {
 		_ = db.Heartbeat()
 	}
 
@@ -1692,11 +1710,17 @@ func (h *Home) backgroundStatusUpdate() {
 		return
 	}
 
-	// Get instances snapshot
-	h.instancesMu.RLock()
-	instances := make([]*session.Instance, len(h.instances))
-	copy(instances, h.instances)
-	h.instancesMu.RUnlock()
+	// Get instances snapshot. A headless web server polls nothing: its
+	// instances are only hydrated for web mutations (#1397), and with no live
+	// TUI notify-daemon owns status. Sweeping that stale subset would probe
+	// and persist it next to the daemon (#3268).
+	var instances []*session.Instance
+	if !h.headless {
+		h.instancesMu.RLock()
+		instances = make([]*session.Instance, len(h.instances))
+		copy(instances, h.instances)
+		h.instancesMu.RUnlock()
+	}
 
 	// Charged omits RunUncounted work: the detach reconciliation and the
 	// per-client status-bar refresh. Those scale with viewers (a web
@@ -2569,7 +2593,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// (h.instances is filled further down, so msg says it.)
 			hasSessions := msg.err == nil && len(msg.instances) > 0
 			if !(firstLoad && hasSessions && claudeHooksRelevant(msg.instances) && h.showClaudeHooksBox(false)) {
-				h.showPendingHooksPrompt()
+				if !h.kimiHooksBoxShown && !h.hasModalVisible() {
+					h.showPendingHooksPrompt()
+				}
 			}
 		}
 
@@ -4005,7 +4031,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		h.remoteSessionsMu.Unlock()
 		// Show the new (empty) group's row now instead of after the next poll.
-		h.rebuildFlatItems()
+		h.rebuildFlatItemsKeepingSelection()
 		h.setNotice("created group '%s' on %s%s", msg.groupPath, msg.remoteName, h.remoteActionTook(msg.remoteName, "create-group", remoteGroupBaseName(msg.groupPath)))
 		return h, nil
 
@@ -4030,7 +4056,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		h.remoteGroups[msg.remoteName] = kept
 		h.remoteSessionsMu.Unlock()
-		h.rebuildFlatItems()
+		h.rebuildFlatItemsKeepingSelection()
 		h.setNotice("deleted group '%s' on %s%s", msg.groupPath, msg.remoteName, h.remoteActionTook(msg.remoteName, "delete-group", msg.groupPath))
 		return h, h.fetchRemoteSessions
 
@@ -5808,17 +5834,19 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return h, nil
 
 	case h.actionKey(hotkeyOpenShellHere):
-		// Open a shell sub-session in the focused session's worktree (or
-		// project path) as an iTerm2 split pane or new tmux window,
-		// depending on [ui].shell_split and auto-detection. Issue #1470.
+		// Open a shell in the focused session's worktree (or project path)
+		// using the controller's configured split mode.
 		if h.cursor < len(h.flatItems) {
 			item := h.flatItems[h.cursor]
-			if item.Type == session.ItemTypeSession && item.Session != nil {
+			switch {
+			case item.Type == session.ItemTypeSession && item.Session != nil:
 				return h, h.openShellHere(item.Session)
+			case item.Type == session.ItemTypeRemoteSession && item.RemoteSession != nil:
+				return h, h.openRemoteShellHere(item.RemoteName, item.RemoteSession.ID)
 			}
 		}
 		// Non-session item: delegate to collapse/parent navigation so the
-		// default "h" binding does not swallow left-nav on group/window rows.
+		// hotkey, if rebound to "h", does not swallow left-nav on group/window rows.
 		h.collapseOrNavUp()
 		return h, nil
 
@@ -6888,7 +6916,7 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return h, h.fetchSelectedPreview()
 
 	case "y":
-		// Toggle YOLO mode for Gemini or Codex sessions (requires restart)
+		// Toggle YOLO mode for supported sessions (requires restart)
 		if h.cursor < len(h.flatItems) {
 			item := h.flatItems[h.cursor]
 			if item.Type == session.ItemTypeSession && item.Session != nil {
@@ -6947,12 +6975,34 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					opts.YoloMode = &newYolo
 					_ = inst.SetHermesOptions(opts)
 					toggled = true
+
+				case "kimi":
+					mode := session.KimiPermissionAlwaysAsk
+					opts := inst.GetKimiOptions()
+					if opts != nil && opts.PermissionMode != "" {
+						mode = opts.PermissionMode
+					} else if userConfig, _ := session.LoadUserConfig(); userConfig != nil {
+						mode = session.NormalizeKimiPermissionMode(userConfig.Kimi.PermissionMode)
+					}
+					if opts == nil {
+						opts = &session.KimiOptions{}
+					}
+					switch mode {
+					case session.KimiPermissionAlwaysAsk:
+						opts.PermissionMode = session.KimiPermissionAskWhenNeeded
+					default:
+						// ask-when-needed or never-ask: "y" turns yolo off.
+						opts.PermissionMode = session.KimiPermissionAlwaysAsk
+					}
+					_ = inst.SetKimiOptions(opts)
+					toggled = true
 				}
 
 				if toggled {
 					h.saveInstances()
-					if inst.GetStatusThreadSafe() == session.StatusRunning ||
-						inst.GetStatusThreadSafe() == session.StatusWaiting {
+					status := inst.GetStatusThreadSafe()
+					if status == session.StatusRunning || status == session.StatusWaiting ||
+						(inst.Tool == "kimi" && status == session.StatusIdle) {
 						h.resumingSessions[inst.ID] = time.Now()
 						return h, h.restartSession(inst)
 					}
@@ -7749,7 +7799,13 @@ func (h *Home) buildForkCmd(
 		}
 		if !fallback {
 			if opts == nil {
-				opts = &session.ClaudeOptions{}
+				// Seed from [claude] config, as `session fork -w` does. A bare
+				// &ClaudeOptions{} reads downstream as "every launch option
+				// off" (only nil falls back to config) and is persisted on the
+				// fork, so the fork would lose --dangerously-skip-permissions,
+				// --chrome and --teammate-mode.
+				userConfig, _ := session.LoadUserConfig()
+				opts = session.NewClaudeOptions(userConfig)
 			}
 			opts.WorkDir = worktreePath
 			opts.WorktreePath = worktreePath
@@ -8387,6 +8443,10 @@ func (a attachWindowCmd) SetStderr(w io.Writer) {}
 
 // attachRemoteSession attaches to a remote session via SSH, suspending the TUI.
 func (h *Home) attachRemoteSession(remoteName, sessionID string) tea.Cmd {
+	return h.attachRemoteSessionWithShell(remoteName, sessionID, "")
+}
+
+func (h *Home) attachRemoteSessionWithShell(remoteName, sessionID, shellMode string) tea.Cmd {
 	defer holdInputForExec()() // keys typed meanwhile belong to the remote pane
 	runner, err := remoteRunnerFor(remoteName)
 	if err != nil {
@@ -8399,6 +8459,7 @@ func (h *Home) attachRemoteSession(remoteName, sessionID string) tea.Cmd {
 	return execHoldingInput(remoteAttachCmd{
 		runner:    runner,
 		sessionID: sessionID,
+		shellMode: shellMode,
 		// Clear the flag inside Run() (#1753) — see attachCmd.onExit. The
 		// callback clear below is only the belt for the never-ran path.
 		onExit: func() { h.isAttaching.Store(false) },
@@ -8417,6 +8478,7 @@ func (h *Home) attachRemoteSession(remoteName, sessionID string) tea.Cmd {
 type remoteAttachCmd struct {
 	runner    *session.SSHRunner
 	sessionID string
+	shellMode string
 	// onExit: same contract as attachCmd.onExit (#1753).
 	onExit func()
 }
@@ -8425,7 +8487,7 @@ func (r remoteAttachCmd) Run() error {
 	if r.onExit != nil {
 		defer r.onExit()
 	}
-	return r.runner.Attach(r.sessionID)
+	return r.runner.AttachWithShell(r.sessionID, r.shellMode)
 }
 
 func (r remoteAttachCmd) SetStdin(reader io.Reader)  {}
@@ -8620,18 +8682,7 @@ func (h *Home) renderSessionItem(
 
 	status := statusStyle.Render(statusIcon)
 
-	// Title styling - add bold/underline for accessibility (colorblind users)
-	var titleStyle lipgloss.Style
-	switch instStatus {
-	case session.StatusRunning, session.StatusWaiting:
-		// Bold for active states (distinguishable without color)
-		titleStyle = SessionTitleActive
-	case session.StatusError:
-		// Underline for error (distinguishable without color)
-		titleStyle = SessionTitleError
-	default:
-		titleStyle = SessionTitleDefault
-	}
+	titleStyle := rowTitleStyle(instStatus)
 
 	// Issue #391: per-session color tint. When the user has set
 	// Instance.Color (validated CLI-side in isValidSessionColor), override

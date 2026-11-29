@@ -10,7 +10,7 @@ Agent Deck works with any terminal-based AI tool:
 |------|-------------------|
 | **Claude Code** | Full (status, MCP, fork, resume) |
 | **Gemini CLI** | Full (status, MCP, resume) |
-| **Antigravity CLI** (`agy`) | Launch, terminal status detection, organization |
+| **Antigravity CLI** (`agy`) | Launch, terminal status detection, organization, resume, fork |
 | **OpenCode** | Status detection, MCP, organization, fork |
 | **OpenCode 2** (`opencode2`) | Status detection, MCP, model/agent selection, launch, resume, fork |
 | **Codex** | Status detection, MCP, organization, conductor, fork |
@@ -22,14 +22,21 @@ Agent Deck works with any terminal-based AI tool:
 | **pi** (`pi-coding-agent`) | Status detection (hook-driven), organization, launch, resume, fork |
 | **DeepSeek Harness** (`dsh`) | Status detection, organization, launch, restart, per-account `DSH_HOME` |
 | **Oh My Pi** (`omp`) | Status detection, organization, launch, restart, resume, fork, project skills |
+| **Kimi Code** (`kimi`) | Status detection (hook-driven with pane fallback), organization, launch, native session-ID persistence, restart/resume, model catalog |
 | **Custom tools** | Configurable via `[tools.*]` in config.toml |
 
 Install [Antigravity CLI](https://antigravity.google/docs/getting-started/), then
 choose `antigravity` in the session picker or run `agent-deck launch -c antigravity .`.
-Complete Google's sign-in and workspace trust prompts in the session. To reopen a
-conversation, use Antigravity's `/resume` picker or launch explicitly with
-`agent-deck launch -c 'agy --conversation <id>' .`. Agent Deck does not
-automatically bind Antigravity conversation IDs or manage its hooks or MCP servers.
+Complete Google's sign-in and workspace trust prompts in the session. Agent Deck
+binds the session's Antigravity conversation ID from `--conversation` or
+`~/.gemini/antigravity-cli/cache/` so restarts resume it and forks (`f` / `F` /
+`agent-deck session fork`) open the parent conversation and send `/fork` through
+the ready composer. The fork waits for the child conversation before sending an
+initial message, and SSH or sandboxed Antigravity sessions cannot fork because
+the child would run on the wrong host. A custom wrapper that carries `{command}`
+resumes the bound conversation; an opaque wrapper (no `{command}`) cannot
+receive the resume flag. Hooks and MCP management for Antigravity remain out of
+scope.
 
 If you previously used `[tools.antigravity]` as a custom tool, the built-in
 preset keeps its `command` and detection patterns. To keep custom fields such
@@ -57,6 +64,11 @@ agent-deck codex-hooks status
 
 If you set `CODEX_HOME`, use the same environment here and when launching Codex. Without the hook, turn-level running/waiting status cannot converge reliably.
 
+Pass `--install-codex-hooks` to `agent-deck add` or `agent-deck launch` to
+install the hook when creating a local Codex session. Agent Deck preserves
+existing `notify` settings. For an alternate home selected with `--account`,
+use the printed `CODEX_HOME` commands to check or uninstall the hook.
+
 pi status detection works the same way, through a small agent-deck extension in pi's global extension directory:
 
 ```bash
@@ -65,6 +77,18 @@ agent-deck pi-hooks status
 ```
 
 Restart running pi sessions after installing. Without the extension a pi session's status is read from the pane, which is slower and occasionally wrong; with it, agent-deck uses pi's own turn events and falls back to the pane only when no recent event is available. `PI_CODING_AGENT_DIR` is honored if you set it.
+
+Kimi Code status uses its native lifecycle hooks. Agent Deck asks once before changing Kimi's `config.toml`; declining is remembered and leaves the file untouched. You can also opt in, inspect, or remove the integration explicitly:
+
+```bash
+agent-deck kimi-hooks install
+agent-deck kimi-hooks status
+agent-deck kimi-hooks uninstall
+```
+
+Hooks are installed in `$KIMI_CODE_HOME/config.toml` (default `~/.kimi-code/config.toml`), preserving existing settings and unrelated hooks. Without them, launch, interactive prompts, and pane-based status still work. Kimi's own session ID is saved from the managed session's hooks and used for exact `kimi --session <id>` restart/resume; agent-deck does not guess from the newest transcript. Model catalog probing is supported: agent-deck asks `kimi provider list --json` for the configured model aliases. Native fork, Recall ingestion, and account switching are not currently supported for Kimi.
+
+For `add` and `launch`, `--yolo` means full auto-approve on Gemini, Codex, and Hermes, but on Kimi it selects the middle Ask When Needed tier: routine work runs while risky actions still ask. Kimi's `--auto` selects Never Ask (full auto-approve), and `--auto` is rejected for other tools. On Kimi, explicitly passing `--yolo=false` or `--auto=false` selects Always Ask.
 
 DeepSeek Harness is the `dsh` binary from [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/deepseek-harness)
 (`npm install -g @deepseek-ai/dsh`). It boots *profiles*: `web` (a browser UI served

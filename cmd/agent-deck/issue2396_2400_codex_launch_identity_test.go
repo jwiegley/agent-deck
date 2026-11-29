@@ -231,6 +231,7 @@ func TestIssue2400_ArchiveKeepsLiveCodexIdentity(t *testing.T) {
 
 	f.run(t, "session", "archive", f.id, "--json")
 
+	// Exists() may answer from the shared session cache, which lists a killed session until its TTL.
 	if f.tmuxSessionAlive(t, state.TmuxSession, state.TmuxSocketName) {
 		t.Fatal("archive did not stop the session")
 	}
