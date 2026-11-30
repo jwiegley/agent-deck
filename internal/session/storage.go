@@ -1430,13 +1430,6 @@ func instanceToRow(inst *Instance) (*statedb.InstanceRow, error) {
 		// command that was never explicitly validated as one.
 		applySubcommandPassthrough(m, inst.SubcommandPassthrough)
 		applyTrackCommandExit(m, inst.TrackCommandExit)
-		// The launch decision is the launch's to write (pi_socket_persist.go); a
-		// save writes it only for a launch that found no row (a session started
-		// before its first save). Otherwise it is left out, and the stored one is
-		// carried forward.
-		if inst.launchUnrecorded.Load() {
-			applyLaunchDecision(m, tmuxName, inst.LaunchedTool, inst.PiSocketExported)
-		}
 		// Identity-injection opt-out lives in the same extras zone so a restart
 		// from any process honours `--no-identity`.
 		applyIdentityInjectionDisabled(m, inst.IdentityInjectionDisabled)
@@ -1503,6 +1496,14 @@ func instanceToRow(inst *Instance) (*statedb.InstanceRow, error) {
 		applyCrossHarnessLineage(m, inst.SupersededBy, inst.Supersedes)
 		return true
 	})
+	// A launch predating the first save has no durable row yet.
+	if inst.launchUnrecorded.Load() {
+		recorded, err := writeLaunchDecisionToToolData(toolData, inst.RuntimeState(), inst.PersistenceIncarnation(), inst.LaunchedTool, inst.PiSocketExported)
+		if err != nil {
+			return nil, fmt.Errorf("encode launch decision: %w", err)
+		}
+		toolData = recorded
+	}
 
 	return &statedb.InstanceRow{
 		ID:                  inst.ID,

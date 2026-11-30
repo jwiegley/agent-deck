@@ -232,7 +232,7 @@ func TestAntigravityBindingRetriesAFailedWrite(t *testing.T) {
 	}
 	// Drop the owning handles: with them present the write layer would reopen
 	// the state database instead of failing.
-	inst.restartDB.Store(nil)
+	inst.owningDB = nil
 	inst.storageSnapshot = nil
 	inst.bindAntigravityConversation("conv-retry")
 	if !inst.antigravityBindingPending {

@@ -42,7 +42,6 @@ func (i *Instance) SetArchivedAtThreadSafe(t time.Time) {
 func (i *Instance) MarkStopped() {
 	i.mu.Lock()
 	i.Status = StatusStopped
-	i.stopRevision++
 	i.clearAuthHoldLocked()
 	i.mu.Unlock()
 }

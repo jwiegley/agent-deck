@@ -17,7 +17,7 @@ import (
 type deletedSessionEntry struct {
 	instance  *session.Instance
 	deletedAt time.Time
-	prev        undoPrevState // state before the delete, restored by ctrl+z
+	prev      undoPrevState // state before the delete, restored by ctrl+z
 }
 
 // Messages

@@ -238,71 +238,28 @@ func TestRestartReportsAnUnrecordedTmuxName(t *testing.T) {
 	}
 }
 
-// TestRestartKeepsLiveBindingWhenSpawnIsKilled is the regression for the
-// ghost-binding cascade: recreateTmuxSession mints a new tmux name BEFORE the
-// spawn proves it exists, so when the `tmux new-session` child is killed
-// externally (here: a shim that self-SIGKILLs on new-session, mirroring a
-// security-policy kill) the instance used to keep the name nothing answers on
-// — while the previous pane was still alive. Every later save then persisted
-// the dead name and the live session became an orphan no TUI could attach.
-// The restart must fall back to the still-live binding instead.
-func TestRestartKeepsLiveBindingWhenSpawnIsKilled(t *testing.T) {
+// The restoration verdict is tested directly: the fork refuses an uncertain
+// predecessor termination before attempting a replacement.
+func TestRestoreTmuxBindingAfterSpawnIsKilled(t *testing.T) {
 	skipIfNoTmuxBinary(t)
-
 	const oldName = "agentdeck_restartbinding_deadbeef"
 	storage, inst := restartPersistFixture(t, "_test_restart_binding_restore", oldName)
-
-	// The "previous" session is a real tmux session on the isolated socket,
-	// created with the REAL tmux binary before the shim goes on PATH.
-	realTmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skipf("tmux not on PATH: %v", err)
+	realTmux := seedRealTmuxSession(t, oldName)
+	previous := inst.GetTmuxSession()
+	inst.recreateTmuxSession()
+	restartBindingShim(t, realTmux, `*" new-session "*`)
+	if err := inst.GetTmuxSession().Start("sleep 60"); err == nil {
+		t.Fatal("the replacement spawn did not reach the injected failure")
 	}
-	if out, err := exec.Command(realTmux, "new-session", "-d", "-s", oldName, "sleep 60").CombinedOutput(); err != nil {
-		t.Fatalf("seed old session: %v: %s", err, out)
+	inst.restoreTmuxBindingOnFailure(previous, false)
+	if inst.GetTmuxSession() != previous || !realTmuxHasSession(realTmux, oldName) {
+		t.Fatal("failed spawn lost its surviving predecessor binding")
 	}
-	t.Cleanup(func() {
-		_ = exec.Command(realTmux, "kill-session", "-t", oldName).Run()
-	})
-
-	// Every tmux invocation during the restart goes through this shim: the
-	// subprocess the spawn pipeline execs dies by signal (exactly what the
-	// incident's probes saw), while everything else still reaches the real
-	// server so has-session/display-message answer truthfully.
-	shimDir := t.TempDir()
-	shim := filepath.Join(shimDir, "tmux")
-	script := "#!/bin/sh\ncase \" $* \" in\n" +
-		"  *\" new-session \"*|*\" kill-session \"*) kill -9 $$ ;;\n" +
-		"esac\nexec " + realTmux + " \"$@\"\n"
-	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
-		t.Fatalf("write tmux shim: %v", err)
-	}
-	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	err = inst.Restart()
-	if err == nil {
-		t.Fatal("restart must fail when its new-session child is killed")
-	}
-
-	live := inst.GetTmuxSession()
-	if live == nil || live.Name != oldName {
-		name := "<nil>"
-		if live != nil {
-			name = live.Name
-		}
-		t.Fatalf("binding after failed restart = %q, want the still-live %q", name, oldName)
-	}
-	if inst.Status != StatusError {
-		t.Fatalf("status = %q, want error (the restart did fail)", inst.Status)
-	}
-
-	// The next save must still record the live name — persisting the minted
-	// one here is exactly how the incident left ghost rows in state.db.
 	if err := storage.SaveWithGroups([]*Instance{inst}, NewGroupTree([]*Instance{inst})); err != nil {
-		t.Fatalf("save after failed restart: %v", err)
+		t.Fatal(err)
 	}
 	if got := storedTmuxName(t, storage, inst.ID); got != oldName {
-		t.Errorf("stored tmux name = %q, want %q: the failed spawn's minted name leaked to disk", got, oldName)
+		t.Fatalf("stored binding = %q, want %q", got, oldName)
 	}
 }
 
@@ -383,86 +340,42 @@ func realTmuxHasSession(realTmux, name string) bool {
 	return exec.Command(realTmux, "has-session", "-t", "="+name).Run() == nil
 }
 
-// TestRestartDoesNotRebindToKilledSessionWhenReplacementStarted covers the
-// case the restore must not touch: the old session was killed successfully,
-// the replacement tmux session was created, and only a later Start() step
-// (here the send-keys for a shell session's command) failed. An inconclusive
-// probe of the old name at that moment must not rebind the instance to the
-// session we just killed: that would leave the running replacement pane with
-// nothing pointing at it.
-func TestRestartDoesNotRebindToKilledSessionWhenReplacementStarted(t *testing.T) {
+func TestRestoreTmuxBindingDoesNotRebindToKilledPredecessor(t *testing.T) {
 	skipIfNoTmuxBinary(t)
-
 	const oldName = "agentdeck_restartbinding_killedok"
 	_, inst := restartPersistFixture(t, "_test_restart_binding_killed_ok", oldName)
-	// A shell session with a command takes Start()'s send-keys fallback, a
-	// step that runs only after new-session has created the replacement.
-	inst.Command = "sleep 60"
 	realTmux := seedRealTmuxSession(t, oldName)
 	killSessionsCreatedDuring(t, realTmux)
-
-	// kill-session reaches the real server (the kill succeeds); every
-	// has-session aimed at the old name is killed (indeterminate); send-keys
-	// is killed so Start() fails after new-session already succeeded.
-	restartBindingShim(t, realTmux,
-		`*" has-session "*`+oldName+`*`,
-		`*" send-keys "*`,
-		`*" load-buffer "*`,
-		`*" paste-buffer "*`,
-	)
-
-	if err := inst.Restart(); err == nil {
-		t.Fatal("restart must fail when its send-keys step is killed")
+	previous := inst.GetTmuxSession()
+	if out, err := exec.Command(realTmux, "kill-session", "-t", "="+oldName).CombinedOutput(); err != nil {
+		t.Fatalf("kill predecessor: %v: %s", err, out)
 	}
-
-	if realTmuxHasSession(realTmux, oldName) {
-		t.Fatalf("fixture: old session %q survived; this test needs the kill to succeed", oldName)
+	inst.recreateTmuxSession()
+	replacement := inst.GetTmuxSession()
+	if err := replacement.Start("sleep 60"); err != nil {
+		t.Fatal(err)
 	}
-	live := inst.GetTmuxSession()
-	if live == nil {
-		t.Fatal("failed restart left no tmux binding")
-	}
-	if live.Name == oldName {
-		t.Fatalf("binding after failed restart = %q: rebound to the session restart just killed, "+
-			"orphaning the replacement that is running", oldName)
-	}
-	if !realTmuxHasSession(realTmux, live.Name) {
-		t.Fatalf("binding %q names no live session; want the replacement restart created", live.Name)
+	restartBindingShim(t, realTmux, `*" has-session "*`+oldName+`*`)
+	inst.restoreTmuxBindingOnFailure(previous, true)
+	if inst.GetTmuxSession() != replacement || !realTmuxHasSession(realTmux, replacement.Name) || realTmuxHasSession(realTmux, oldName) {
+		t.Fatal("restoration replaced the live replacement with a killed predecessor")
 	}
 }
 
-// TestRestartRestoresLiveBindingOnIndeterminateProbe: the kill of the old
-// session did not succeed and the replacement never came up. The old name's
-// probe is inconclusive at failure time, which must still restore the old
-// binding (the pane is in fact alive).
-func TestRestartRestoresLiveBindingOnIndeterminateProbe(t *testing.T) {
+func TestRestoreTmuxBindingOnIndeterminateProbe(t *testing.T) {
 	skipIfNoTmuxBinary(t)
-
 	const oldName = "agentdeck_restartbinding_indeterminate"
 	_, inst := restartPersistFixture(t, "_test_restart_binding_indeterminate", oldName)
 	realTmux := seedRealTmuxSession(t, oldName)
-	killSessionsCreatedDuring(t, realTmux)
-
-	restartBindingShim(t, realTmux,
-		`*" has-session "*`+oldName+`*`,
-		`*" kill-session "*`,
-		`*" new-session "*`,
-	)
-
-	if err := inst.Restart(); err == nil {
-		t.Fatal("restart must fail when its new-session child is killed")
+	previous := inst.GetTmuxSession()
+	inst.recreateTmuxSession()
+	restartBindingShim(t, realTmux, `*" has-session "*`+oldName+`*`, `*" new-session "*`)
+	if err := inst.GetTmuxSession().Start("sleep 60"); err == nil {
+		t.Fatal("the replacement spawn did not reach the injected failure")
 	}
-
-	if !realTmuxHasSession(realTmux, oldName) {
-		t.Fatalf("fixture: old session %q is gone; this test needs it alive", oldName)
-	}
-	live := inst.GetTmuxSession()
-	if live == nil || live.Name != oldName {
-		name := "<nil>"
-		if live != nil {
-			name = live.Name
-		}
-		t.Fatalf("binding after failed restart = %q, want the still-live %q", name, oldName)
+	inst.restoreTmuxBindingOnFailure(previous, false)
+	if inst.GetTmuxSession() != previous || !realTmuxHasSession(realTmux, oldName) {
+		t.Fatal("an inconclusive probe discarded the surviving predecessor")
 	}
 }
 
@@ -494,38 +407,20 @@ func TestRestartDoesNotRestoreAuthoritativelyAbsentBinding(t *testing.T) {
 	}
 }
 
-// TestRestartKeepsReplacementBindingWhenItExists: the old session's kill
-// failed and it is still alive, but the replacement was created before a
-// later Start() step failed. The replacement is the session the user asked
-// for, so the binding must stay on it rather than go back to the old one.
-func TestRestartKeepsReplacementBindingWhenItExists(t *testing.T) {
+func TestRestoreTmuxBindingKeepsExistingReplacement(t *testing.T) {
 	skipIfNoTmuxBinary(t)
-
 	const oldName = "agentdeck_restartbinding_replacement"
 	_, inst := restartPersistFixture(t, "_test_restart_binding_replacement", oldName)
-	inst.Command = "sleep 60"
 	realTmux := seedRealTmuxSession(t, oldName)
 	killSessionsCreatedDuring(t, realTmux)
-
-	restartBindingShim(t, realTmux,
-		`*" kill-session "*`,
-		`*" send-keys "*`,
-		`*" load-buffer "*`,
-		`*" paste-buffer "*`,
-	)
-
-	if err := inst.Restart(); err == nil {
-		t.Fatal("restart must fail when its send-keys step is killed")
+	previous := inst.GetTmuxSession()
+	inst.recreateTmuxSession()
+	replacement := inst.GetTmuxSession()
+	if err := replacement.Start("sleep 60"); err != nil {
+		t.Fatal(err)
 	}
-
-	if !realTmuxHasSession(realTmux, oldName) {
-		t.Fatalf("fixture: old session %q is gone; this test needs the kill to fail", oldName)
-	}
-	live := inst.GetTmuxSession()
-	if live == nil || live.Name == oldName {
-		t.Fatalf("binding after failed restart went back to %q although the replacement exists", oldName)
-	}
-	if !realTmuxHasSession(realTmux, live.Name) {
-		t.Fatalf("binding %q names no live session; want the replacement restart created", live.Name)
+	inst.restoreTmuxBindingOnFailure(previous, false)
+	if inst.GetTmuxSession() != replacement || !realTmuxHasSession(realTmux, replacement.Name) || !realTmuxHasSession(realTmux, oldName) {
+		t.Fatal("restoration abandoned a live replacement")
 	}
 }

@@ -92,7 +92,10 @@ func chainedExtras(t *testing.T, inst *Instance) json.RawMessage {
 	td = WriteSubcommandPassthroughToToolData(td, inst.SubcommandPassthrough)
 	td = writeTrackCommandExitToToolData(td, inst.TrackCommandExit)
 	if inst.launchUnrecorded.Load() {
-		td = writeLaunchDecisionToToolData(td, row.TmuxSession, inst.LaunchedTool, inst.PiSocketExported)
+		td, err = writeLaunchDecisionToToolData(td, inst.RuntimeState(), inst.PersistenceIncarnation(), inst.LaunchedTool, inst.PiSocketExported)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	td = WriteIdentityInjectionDisabledToToolData(td, inst.IdentityInjectionDisabled)
 	td = WriteConductorNameToToolData(td, inst.storedConductorName())

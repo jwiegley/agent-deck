@@ -51,6 +51,9 @@ func TestHookCleanupDeletionKeepsUIResponsive(t *testing.T) {
 			h.width, h.height = 100, 30
 			h.initialLoading = false // Fixture represents an already loaded session list.
 			inst := &session.Instance{ID: "gone", Title: "gone", Tool: "shell", Status: session.StatusStopped, CreatedAt: time.Now()}
+			if tc.undo {
+				inst.Status = session.StatusIdle
+			}
 			h.instances = []*session.Instance{inst}
 			h.instanceByID = map[string]*session.Instance{"gone": inst}
 			h.groupTree = session.NewGroupTree(h.instances)
@@ -199,6 +202,12 @@ func TestHookCleanupDeletionKeepsUIResponsive(t *testing.T) {
 			_, err = writer.Write([]byte(`{"instances":[]}`))
 			require.NoError(t, err)
 			require.NoError(t, writer.Close())
+			if tc.finish {
+				// The later cross-profile worktree guard reads the profile again.
+				// Replace the FIFO after releasing the first reader so it can finish.
+				require.NoError(t, os.Remove(fifo))
+				require.NoError(t, os.WriteFile(fifo, []byte(`{"instances":[]}`), 0600))
+			}
 			var deleted tea.Msg
 			select {
 			case deleted = <-result:

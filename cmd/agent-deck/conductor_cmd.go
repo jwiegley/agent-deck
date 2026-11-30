@@ -1112,126 +1112,126 @@ func handleConductorTeardown(_ string, args []string) {
 		conductor.HeartbeatEnabled = false
 	}
 conductorLoop:
-		for _, meta := range targets {
-			sessionTitle := session.ConductorSessionTitle(meta.Name)
-			if !*jsonOutput {
-				fmt.Printf("Stopping conductor: %s (profile: %s)\n", meta.Name, meta.Profile)
+	for _, meta := range targets {
+		sessionTitle := session.ConductorSessionTitle(meta.Name)
+		if !*jsonOutput {
+			fmt.Printf("Stopping conductor: %s (profile: %s)\n", meta.Name, meta.Profile)
+		}
+
+		// Resolve and mutate every matching runtime before touching its heartbeat
+		// or directory. Each action captures and revalidates its physical identity.
+		//
+		// Upstream disabled the heartbeat even when the profile could not be
+		// opened or loaded. Here the heartbeat stays on: the conductor was neither
+		// observed nor stopped and may still be running, possibly under a
+		// generation this process cannot see, and the heartbeat only nudges a
+		// session it reads as idle or waiting from that same store. The failed
+		// exit tells the caller, and a rerun once the store opens performs the
+		// whole ordered teardown.
+		storage, err := session.NewStorageWithProfile(meta.Profile)
+		if err != nil {
+			abort(meta, fmt.Sprintf("failed to open profile %s: %v", meta.Profile, err))
+			continue
+		}
+		instances, groups, loadErr := storage.LoadWithGroups()
+		if loadErr != nil {
+			_ = storage.Close()
+			abort(meta, fmt.Sprintf("failed to load profile %s: %v", meta.Profile, loadErr))
+			continue
+		}
+
+		selectedIDs := make(map[string]bool)
+		for _, id := range conductorRowIDsToRemove(instances, meta.Name) {
+			selectedIDs[id] = true
+		}
+		if found := session.FindConductorInstance(instances, meta.Name); found != nil {
+			sessionTitle = found.Title
+		}
+		var matching []*session.Instance
+		for _, inst := range instances {
+			if selectedIDs[inst.ID] {
+				matching = append(matching, inst)
 			}
-	
-			// Resolve and mutate every matching runtime before touching its heartbeat
-			// or directory. Each action captures and revalidates its physical identity.
-			//
-			// Upstream disabled the heartbeat even when the profile could not be
-			// opened or loaded. Here the heartbeat stays on: the conductor was neither
-			// observed nor stopped and may still be running, possibly under a
-			// generation this process cannot see, and the heartbeat only nudges a
-			// session it reads as idle or waiting from that same store. The failed
-			// exit tells the caller, and a rerun once the store opens performs the
-			// whole ordered teardown.
-			storage, err := session.NewStorageWithProfile(meta.Profile)
-			if err != nil {
-				abort(meta, fmt.Sprintf("failed to open profile %s: %v", meta.Profile, err))
-				continue
-			}
-			instances, groups, loadErr := storage.LoadWithGroups()
-			if loadErr != nil {
+		}
+		selections := make([]session.RuntimeSelection, len(matching))
+		for idx, inst := range matching {
+			selections[idx] = inst.CaptureRuntimeSelection()
+		}
+		for idx, inst := range matching {
+			if actionErr := applyConductorRuntimeAction(inst, selections[idx], *removeAll); actionErr != nil {
 				_ = storage.Close()
-				abort(meta, fmt.Sprintf("failed to load profile %s: %v", meta.Profile, loadErr))
-				continue
+				abort(meta, fmt.Sprintf("runtime action aborted for %s: %v", sessionTitle, actionErr))
+				continue conductorLoop
 			}
-	
-			selectedIDs := make(map[string]bool)
-			for _, id := range conductorRowIDsToRemove(instances, meta.Name) {
-				selectedIDs[id] = true
+			if *removeAll {
+				// Inbox / notify-state sweep and macapp.session.closed right
+				// after each row's own delete, as upstream sweeps each row
+				// right after its removal: a later row's failure skips the
+				// rest of this conductor, and a rerun no longer sees the rows
+				// already deleted.
+				session.CleanupRemovedSession(storage.Profile(), inst.ID)
 			}
-			if found := session.FindConductorInstance(instances, meta.Name); found != nil {
-				sessionTitle = found.Title
+		}
+		if len(matching) > 0 && !*jsonOutput {
+			fmt.Printf("  [ok] %s stopped\n", sessionTitle)
+		}
+
+		if *removeAll && len(matching) > 0 {
+			removedIDs := make(map[string]bool, len(matching))
+			for _, inst := range matching {
+				removedIDs[inst.ID] = true
 			}
-			var matching []*session.Instance
+			filtered := make([]*session.Instance, 0, len(instances)-len(matching))
 			for _, inst := range instances {
-				if selectedIDs[inst.ID] {
-					matching = append(matching, inst)
+				if !removedIDs[inst.ID] {
+					filtered = append(filtered, inst)
 				}
 			}
-			selections := make([]session.RuntimeSelection, len(matching))
-			for idx, inst := range matching {
-				selections[idx] = inst.CaptureRuntimeSelection()
-			}
-			for idx, inst := range matching {
-				if actionErr := applyConductorRuntimeAction(inst, selections[idx], *removeAll); actionErr != nil {
+			groupTree := session.NewGroupTreeWithGroups(filtered, groups)
+			saveErr := storage.SaveGroupsOnly(groupTree)
+			for id := range removedIDs {
+				exists, existsErr := storage.InstanceExists(id)
+				if existsErr != nil || exists {
 					_ = storage.Close()
-					abort(meta, fmt.Sprintf("runtime action aborted for %s: %v", sessionTitle, actionErr))
+					reason := fmt.Sprintf("failed to verify conditional removal %s: exists=%v err=%v", id, exists, existsErr)
+					if saveErr != nil {
+						reason += fmt.Sprintf("; group save also failed: %v", saveErr)
+					}
+					abort(meta, reason)
 					continue conductorLoop
 				}
-				if *removeAll {
-					// Inbox / notify-state sweep and macapp.session.closed right
-					// after each row's own delete, as upstream sweeps each row
-					// right after its removal: a later row's failure skips the
-					// rest of this conductor, and a rerun no longer sees the rows
-					// already deleted.
-					session.CleanupRemovedSession(storage.Profile(), inst.ID)
-				}
 			}
-			if len(matching) > 0 && !*jsonOutput {
-				fmt.Printf("  [ok] %s stopped\n", sessionTitle)
+			if saveErr != nil {
+				_ = storage.Close()
+				// The conditional delete of every matching runtime committed and
+				// verified, so the stale-generation fence no longer applies:
+				// disable the heartbeat as a completed removal would, but keep the
+				// directory so a rerun can finish the teardown.
+				disableHeartbeat(&meta)
+				abort(meta, fmt.Sprintf("failed to save groups in %s: %v", meta.Profile, saveErr))
+				continue
 			}
-	
-			if *removeAll && len(matching) > 0 {
-				removedIDs := make(map[string]bool, len(matching))
-				for _, inst := range matching {
-					removedIDs[inst.ID] = true
-				}
-				filtered := make([]*session.Instance, 0, len(instances)-len(matching))
-				for _, inst := range instances {
-					if !removedIDs[inst.ID] {
-						filtered = append(filtered, inst)
-					}
-				}
-				groupTree := session.NewGroupTreeWithGroups(filtered, groups)
-				saveErr := storage.SaveGroupsOnly(groupTree)
-				for id := range removedIDs {
-					exists, existsErr := storage.InstanceExists(id)
-					if existsErr != nil || exists {
-						_ = storage.Close()
-						reason := fmt.Sprintf("failed to verify conditional removal %s: exists=%v err=%v", id, exists, existsErr)
-						if saveErr != nil {
-							reason += fmt.Sprintf("; group save also failed: %v", saveErr)
-						}
-						abort(meta, reason)
-						continue conductorLoop
-					}
-				}
-				if saveErr != nil {
-					_ = storage.Close()
-					// The conditional delete of every matching runtime committed and
-					// verified, so the stale-generation fence no longer applies:
-					// disable the heartbeat as a completed removal would, but keep the
-					// directory so a rerun can finish the teardown.
-					disableHeartbeat(&meta)
-					abort(meta, fmt.Sprintf("failed to save groups in %s: %v", meta.Profile, saveErr))
-					continue
-				}
-				if !*jsonOutput {
-					fmt.Printf("  [ok] Removed session '%s' from %s\n", sessionTitle, meta.Profile)
-				}
+			if !*jsonOutput {
+				fmt.Printf("  [ok] Removed session '%s' from %s\n", sessionTitle, meta.Profile)
 			}
-			_ = storage.Close()
-	
-			// Heartbeat and directory teardown are downstream of the conditional
-			// runtime action, so a stale generation cannot remove either one.
-			disableHeartbeat(&meta)
-			if *removeAll {
-				if err := session.TeardownConductor(meta.Name); err != nil {
-					abort(meta, fmt.Sprintf("failed to remove dir for %s: %v", meta.Name, err))
-					continue
-				}
-				if !*jsonOutput {
-					fmt.Printf("  [ok] Removed directory for %s\n", meta.Name)
-				}
-			}
-	
-			removed = append(removed, meta.Name)
 		}
+		_ = storage.Close()
+
+		// Heartbeat and directory teardown are downstream of the conditional
+		// runtime action, so a stale generation cannot remove either one.
+		disableHeartbeat(&meta)
+		if *removeAll {
+			if err := session.TeardownConductor(meta.Name); err != nil {
+				abort(meta, fmt.Sprintf("failed to remove dir for %s: %v", meta.Name, err))
+				continue
+			}
+			if !*jsonOutput {
+				fmt.Printf("  [ok] Removed directory for %s\n", meta.Name)
+			}
+		}
+
+		removed = append(removed, meta.Name)
+	}
 
 	// Clean up shared files if removing all
 	if *allConductors && *removeAll && len(removed) == len(targets) {

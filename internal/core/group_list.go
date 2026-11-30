@@ -168,7 +168,11 @@ func groupSessions(tree *session.GroupTree, path string) []*session.Instance {
 func groupStatus(sessions []*session.Instance) GroupStatus {
 	var st GroupStatus
 	for _, sess := range sessions {
-		switch session.SummaryBucket(sess.Status) {
+		bucket := session.SummaryBucket(sess.Status)
+		if sess.Status == session.StatusQueued {
+			bucket = session.StatusQueued
+		}
+		switch bucket {
 		case session.StatusRunning:
 			st.Running++
 		case session.StatusWaiting:

@@ -27,7 +27,7 @@ const (
 	FieldColor                = "color"
 	FieldNotes                = "notes"
 	FieldClaudeSessionID      = "claude-session-id"
-	FieldCopilotSessionID  = "copilot-session-id"
+	FieldCopilotSessionID     = "copilot-session-id"
 	FieldGeminiSessionID      = "gemini-session-id"
 	FieldAntigravitySessionID = "antigravity-session-id"
 	FieldOpenCodeSessionID    = "opencode-session-id"

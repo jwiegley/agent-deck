@@ -397,7 +397,7 @@ func handleGroupList(profile string, args []string) {
 					running++
 				case session.StatusWaiting:
 					waiting++
-				case session.StatusIdle:
+				case session.StatusIdle, session.StatusQueued:
 					idle++
 				case session.StatusStopped:
 					stopped++
