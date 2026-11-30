@@ -25,7 +25,36 @@ func within(t *testing.T, got, lo, hi time.Time) {
 	}
 }
 
+func persistObservedStatus(db *StateDB, id, status string) error {
+	row, err := db.LoadInstanceByID(id)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return ErrInstanceParentConflict
+	}
+	return db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{
+		ID: id, Incarnation: row.Incarnation, Status: status,
+		Generation: row.RuntimeGeneration, StatusRevision: row.StatusRevision, Versioned: true,
+	}})
+}
+
 func TestStatusChangesEveryWritePathStampsAChange(t *testing.T) {
+	t.Run("SaveInstances seeds new row", func(t *testing.T) {
+		db := newTestDB(t)
+		r := ackRow("s1")
+		r.Status = "waiting"
+		before := time.Now()
+		if err := db.SaveInstances([]*InstanceRow{r}); err != nil {
+			t.Fatal(err)
+		}
+		after := time.Now()
+		s, ok := readStamp(t, db, r.ID)
+		if !ok || s.Status != r.Status {
+			t.Fatalf("stamp = %+v %v, want status waiting", s, ok)
+		}
+		within(t, s.At, before, after)
+	})
 	writers := map[string]func(db *StateDB, id string) error{
 		"WriteStatus": func(db *StateDB, id string) error { return db.WriteStatus(id, "waiting", "claude") },
 		"WriteStatusIfCurrent": func(db *StateDB, id string) error {
@@ -33,12 +62,7 @@ func TestStatusChangesEveryWritePathStampsAChange(t *testing.T) {
 			return err
 		},
 		"PersistInstanceStatusesTx": func(db *StateDB, id string) error {
-			return db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: id, Status: "waiting"}})
-		},
-		"SaveInstances": func(db *StateDB, id string) error {
-			r := ackRow(id)
-			r.Status = "waiting"
-			return db.SaveInstances([]*InstanceRow{r})
+			return persistObservedStatus(db, id, "waiting")
 		},
 	}
 	for name, write := range writers {
@@ -73,15 +97,16 @@ func TestStatusChangesSameStatusKeepsTheStamp(t *testing.T) {
 		t.Fatal("no stamp for a new waiting row")
 	}
 	time.Sleep(20 * time.Millisecond)
-	// Same status through every writer, including the full-row
-	// INSERT OR REPLACE save: the stamp must not move.
+	// Re-publishing the same status, or saving unrelated metadata, must not move the stamp.
 	if err := db.WriteStatus("s1", "waiting", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: "s1", Status: "waiting"}}); err != nil {
+	if err := persistObservedStatus(db, "s1", "waiting"); err != nil {
 		t.Fatal(err)
 	}
+	// Metadata saves must not overwrite the authoritative status or its timestamp.
 	r.Title = "renamed"
+	r.Status = "idle"
 	if err := db.SaveInstances([]*InstanceRow{r}); err != nil {
 		t.Fatal(err)
 	}
