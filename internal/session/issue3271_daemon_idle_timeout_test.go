@@ -39,6 +39,16 @@ func issue3271Setup(t *testing.T, profile string) (*TransitionDaemon, *Storage, 
 		t.Fatalf("save: %v", err)
 	}
 
+	// Starting tmux directly bypasses the instance launch path. Give the
+	// daemon the same ownership proof that an Agent Deck launch records.
+	state, found, err := storage.GetDB().ReadRuntimeState(inst.ID)
+	if err != nil || !found {
+		t.Fatalf("read idle runtime: found=%v err=%v", found, err)
+	}
+	if err := stampRuntimeCandidate(sess, state, "", ""); err != nil {
+		t.Fatalf("stamp idle runtime: %v", err)
+	}
+
 	d := NewTransitionDaemon()
 	d.idleTimeoutEvery = 0 // tick on every pass; production ticks every 60s
 	return d, storage, inst
