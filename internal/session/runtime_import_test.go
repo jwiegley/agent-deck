@@ -341,7 +341,7 @@ func TestImportedRuntime_ImportTakesOverOnlyWhatItsProfileHoldsTheGrantFor(t *te
 			startUnownedTmuxSession(t, socketName, sessionName)
 			storages := map[string]*Storage{}
 			storageOf := map[string]*Storage{}
-			importIn := func(profile string) *Instance {
+			storageFor := func(profile string) *Storage {
 				t.Helper()
 				t.Setenv("AGENTDECK_PROFILE", profile)
 				storage := storages[profile]
@@ -353,14 +353,26 @@ func TestImportedRuntime_ImportTakesOverOnlyWhatItsProfileHoldsTheGrantFor(t *te
 					t.Cleanup(func() { _ = storage.Close() })
 					storages[profile] = storage
 				}
+				return storage
+			}
+			importIn := func(profile string) *Instance {
+				t.Helper()
+				storage := storageFor(profile)
 				inst := importTmuxSessionForTest(t, storage, socketName, sessionName)
 				storageOf[inst.ID] = storage
 				return inst
 			}
+			// Discovery skips sessions already claimed by a foreign profile. A
+			// claim can still arrive before the user confirms an earlier discovery.
+			storage := storageFor(importerProfile)
+			importer := discoveredSessionForTest(t, socketName, sessionName)
 			claimant := tc.claim(t, socketName, importIn)
 			before := readTmuxSessionOwnershipForTest(t, socketName, sessionName)
 
-			importer := importIn(importerProfile)
+			t.Setenv("AGENTDECK_PROFILE", importerProfile)
+			if err := storage.InsertSessionAndVerify(importer, nil); err != nil {
+				t.Fatal(err)
+			}
 			after := readTmuxSessionOwnershipForTest(t, socketName, sessionName)
 			if tc.wantTaken {
 				want := tmuxSessionOwnership{
