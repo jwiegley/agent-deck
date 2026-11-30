@@ -32,11 +32,18 @@ func TestIssue3268_HeadlessWebDoesNotBlindTheNotifier(t *testing.T) {
 		t.Errorf("with only web --no-tui running, %d instance(s) heartbeat as a live TUI, want 0", n)
 	}
 
+	// Launch can already have recorded "running". Leave the pane busy, but
+	// give the row a different status so only a fresh probe satisfies the wait.
+	db, err := statedb.Open(filepath.Join(e.root, "data", "agent-deck", "profiles", deliveryE2EProfile, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.WriteStatus(child.id, "idle", "claude")
+	_ = db.Close()
+	if err != nil {
+		t.Fatalf("seed child status before notifier start: %v", err)
+	}
 	e.startNotifyDaemon()
-	// The daemon writes the status it probes, so a running row means it has
-	// seen the child running and the next turn end is an edge for it. With
-	// the bug the row stays at its last value and this wait times out; the
-	// heartbeat check above already names the cause.
 	issue2530WaitFor(t, 20*time.Second, "the daemon to record the child running", func() bool {
 		return e.childStatus(child.id) == "running"
 	})
