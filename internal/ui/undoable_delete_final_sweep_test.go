@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -100,12 +101,18 @@ func newUndoSweepWebMutator(t *testing.T, profile string) (*WebMutator, func() b
 // action.
 func TestWebUndoWindowTimerSweepsLoneDelete(t *testing.T) {
 	m, pending := newUndoSweepWebMutator(t, "_test_web_final_timer")
-	m.WithUndoWindow(30 * time.Millisecond)
+	const window = 30 * time.Millisecond
+	m.WithUndoWindow(window)
 
-	require.NoError(t, m.DeleteSession("web-final-001"))
-	require.True(t, pending(), "still undoable inside the window")
-	require.Eventually(t, func() bool { return !pending() }, 5*time.Second, 10*time.Millisecond,
-		"a lone web delete must be swept when its undo window passes")
+	synctest.Test(t, func(t *testing.T) {
+		require.NoError(t, m.DeleteSession("web-final-001"))
+		time.Sleep(window - time.Millisecond)
+		synctest.Wait()
+		require.True(t, pending(), "still undoable inside the window")
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
+		require.False(t, pending(), "a lone web delete must be swept when its undo window passes")
+	})
 }
 
 // Stopping the web server makes its undoable deletes final.
