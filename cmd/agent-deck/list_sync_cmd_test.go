@@ -93,7 +93,10 @@ func (f *listSyncFixture) stopLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.edit(t, listSyncLive, func(r *statedb.InstanceRow) { r.Status = "stopped" })
+	// Upserting metadata preserves the runtime's status; model a real stop.
+	f.mutate(t, func(db *statedb.StateDB) error {
+		return db.WriteStatus(listSyncLive, "stopped", "codex")
+	})
 }
 
 func (f *listSyncFixture) journal() string {
