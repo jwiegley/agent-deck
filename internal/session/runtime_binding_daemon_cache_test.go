@@ -205,6 +205,7 @@ func TestRuntimeLifecycle_DaemonPruneDeletedProfileRetiresEveryProfileMap(t *tes
 		"journaledRun", "lastSelfTurn", "lastDoneScan", "journalWriters", "lastJournaled", "pollState",
 		"ledgers", "ledgerLocks", "ledgerOpenFailed", "commsPrompts", "lastImportPrune",
 		"idleExitPending", "idleExitTold", "codexTurns", "dormant",
+		"idleTimeouts", "substateRecorders",
 	}
 	profilePipeKeyed := []string{"lastProbeStall", "lastDesktopNotify"}
 	// Keyed by instance: a deleted profile's instances (as lastStatus lists
@@ -260,6 +261,8 @@ func TestRuntimeLifecycle_DaemonPruneDeletedProfileRetiresEveryProfileMap(t *tes
 		d.idleExitPending[profile] = map[string]idleExitEntry{"worker": {}}
 		d.idleExitTold[profile] = map[string]bool{"worker": true}
 		d.codexTurns[profile] = map[string]*codexTurnTrack{"worker": {}}
+		d.idleTimeouts[profile] = &daemonIdleTimeouts{}
+		d.substateRecorders[profile] = &SubstateRecorder{}
 		d.dormant[profile] = dormantProfile{checked: time.Now()}
 		d.lastProbeStall[profile+"|worker"] = time.Now()
 		d.lastDesktopNotify[profile+"|worker"] = "waiting"
