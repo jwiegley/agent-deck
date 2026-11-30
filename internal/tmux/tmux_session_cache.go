@@ -122,7 +122,7 @@ func RefreshSessionCache() {
 	// "no server running" is an authoritative empty listing, not a failed
 	// one. Caching it as invalid sent every session's status check to its
 	// own has-session fork each pass (~37 forks/s with 492 dead rows).
-	if err != nil && ctx.Err() == nil && isEmptyTmuxServerResult(err) {
+	if err != nil && ctx.Err() == nil && isNoTmuxServerResult(err) {
 		output, err = nil, nil
 	}
 	if err != nil {
@@ -241,15 +241,9 @@ var (
 // liveness for N sessions should group them by socket and call this once per
 // distinct socket (O(sockets) subprocesses instead of O(sessions)).
 //
-// An error means the probe was indeterminate (timed out). Callers MUST treat
-// that as "assume alive" — never as "no sessions" — or a briefly-wedged server
-// will look like a pile of dead sessions. An empty set means tmux reported no
-// sessions or no server running, or found no socket file at the path this
-// process computes. That last answer is a deliberate trade-off, not proof of
-// absence (see isMissingTmuxSocketResult): a live server whose socket file was
-// unlinked, or that runs under another TMUX_TMPDIR, reads as empty too. A
-// caller that must not mistake an unreachable server for an empty one lists
-// with isNoTmuxServerResult instead (listDefaultServerSessions).
+// An error means the probe was indeterminate. A missing socket file does not
+// prove the server is gone: it may still be running behind an unlinked socket.
+// Callers must not use an error as evidence that a session can be removed.
 func ListSessionNamesOnSocket(socketName string) (map[string]struct{}, error) {
 	return listSessionsOnSocket(socketName)
 }
@@ -258,7 +252,7 @@ func ListSessionNamesOnSocket(socketName string) (map[string]struct{}, error) {
 // tmux socket via a single bounded `list-sessions`. A server with no sessions
 // (or no server at all) is an empty set, not an error.
 func defaultListSessionsOnSocket(socketName string) (map[string]struct{}, error) {
-	return listSessionNamesOnSocket(socketName, isEmptyTmuxServerResult)
+	return listSessionNamesOnSocket(socketName, isNoTmuxServerResult)
 }
 
 // listSessionNamesOnSocket runs the bounded `list-sessions` behind
@@ -335,12 +329,9 @@ func isNoTmuxServerResult(err error) bool {
 // the configured one, and where no server has run on a socket since boot there
 // is no socket file at all; failing those inventories closed would block every
 // lifecycle decision. The cost is that a live server behind an unlinked or
-// relocated socket reads as empty, so its sessions look gone to those
-// inventories' consumers (reserved-destruction completion, the `session
-// cleanup` purge) and to SelectedRuntimeSessionExists, which completes a
-// destruction those inventories found empty. Two probes do not accept that
-// cost: ProbeExactSession, and the foreign-server guard, which computes the
-// default socket while $TMUX names another server (listDefaultServerSessions).
+// relocated socket reads as empty to those inventories and to
+// SelectedRuntimeSessionExists. Status polling, cleanup and the foreign-server
+// guard do not accept that trade-off.
 func isMissingTmuxSocketResult(err error) bool {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {

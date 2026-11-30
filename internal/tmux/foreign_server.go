@@ -57,8 +57,8 @@ var defaultServerSessions struct {
 var listDefaultServerSessionsFn = listDefaultServerSessions
 
 // listDefaultServerSessions lists the default server for the guard below.
-// Unlike ListSessionNamesOnSocket it reports a missing default socket as an
-// error, not as a server with no sessions: this process computes that socket
+// A missing default socket is an error, not a server with no sessions:
+// this process computes that socket
 // from its own TMUX_TMPDIR, and "no default server exists" looks the same as
 // "the default server lives at a path I do not compute" (a TMUX_TMPDIR
 // mismatch, or a socket file unlinked under a live server).
