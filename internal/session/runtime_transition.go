@@ -1027,12 +1027,16 @@ func (i *Instance) adoptRuntimeBindingsLocked(bindings map[string]statedb.Runtim
 }
 
 func activeRuntimeBindingKind(i *Instance) string {
+	return activeRuntimeBindingKindForPass(i, nil)
+}
+
+func activeRuntimeBindingKindForPass(i *Instance, pass *StatusUpdatePass) string {
 	switch {
-	case IsClaudeCompatible(i.Tool):
+	case pass.IsClaudeCompatible(i.Tool):
 		return "claude"
 	case i.Tool == "copilot":
 		return "copilot"
-	case IsCodexCompatible(i.Tool):
+	case pass.IsCodexCompatible(i.Tool):
 		return "codex"
 	case i.Tool == "gemini":
 		return "gemini"

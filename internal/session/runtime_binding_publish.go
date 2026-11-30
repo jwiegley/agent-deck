@@ -108,9 +108,13 @@ func (i *Instance) runtimeBindingDB() (*statedb.StateDB, func(), error) {
 }
 
 func (i *Instance) captureActiveRuntimeBindingObservation() RuntimeBindingObservation {
+	return i.captureActiveRuntimeBindingObservationForPass(nil)
+}
+
+func (i *Instance) captureActiveRuntimeBindingObservationForPass(pass *StatusUpdatePass) RuntimeBindingObservation {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
-	return i.runtimeBindingObservationLocked(activeRuntimeBindingKind(i))
+	return i.runtimeBindingObservationLocked(activeRuntimeBindingKindForPass(i, pass))
 }
 
 // PublishRuntimeBindingObservation is the single post-commit observation

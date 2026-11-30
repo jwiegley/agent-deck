@@ -2749,7 +2749,7 @@ func (i *Instance) updateStatusWithEvidence(pass *StatusUpdatePass, syncMetadata
 	// UpdateHookStatus within the throttle window) left something behind.
 	defer i.persistLastActivity(false)
 	selection := i.CaptureRuntimeSelection()
-	bindingObserved := i.captureActiveRuntimeBindingObservation()
+	bindingObserved := i.captureActiveRuntimeBindingObservationForPass(pass)
 	ctx, evidence := withStatusProbeEvidence(context.Background())
 	evidence.pass = pass
 	committed, err := i.UpdateStatusObserved(ctx, selection.State, selection.Incarnation)
