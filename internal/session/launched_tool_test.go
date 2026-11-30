@@ -32,7 +32,7 @@ func TestLaunchedTool_AFullSaveKeepsItAndOnlyALaunchWriteChangesIt(t *testing.T)
 	if got := storedLaunchedTool(t, storage, inst.ID); got != "" {
 		t.Fatalf("a row no launch wrote holds LaunchedTool = %q, want empty", got)
 	}
-	if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, inst.tmuxSession.TmuxName(), "pi", true); err != nil {
+	if _, err := storage.GetDB().WriteLaunchDecision(inst.RuntimeState(), inst.PersistenceIncarnation(), "pi", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := storedLaunchedTool(t, storage, inst.ID); got != "pi" {
@@ -61,7 +61,7 @@ func TestLaunchedTool_AFullSaveKeepsItAndOnlyALaunchWriteChangesIt(t *testing.T)
 
 	// The restart launches claude: its outcome write records it, and the socket
 	// decision with it.
-	if _, err := storage.GetDB().WriteRestartOutcomeWithLaunch(inst.ID, "agentdeck_launched_tool", "running", "claude", false); err != nil {
+	if _, err := storage.GetDB().WriteRestartOutcomeWithLaunch(inst.RuntimeState(), inst.PersistenceIncarnation(), "claude", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := storedLaunchedTool(t, storage, inst.ID); got != "claude" {

@@ -9,24 +9,29 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
-// The launch decision (pi_socket_exported, launched_tool) lives in tool_data
-// extras, which every binary's full save carries forward. A binary that does not
-// record the decision (an older one, or a TUI left open across the upgrade) can
-// relaunch the pi without the socket and leave the key behind; the decision is
-// therefore trusted only while the row still names the tmux session it was
-// recorded for. The seeds below are raw SQL, as such a binary leaves the row.
+// A full metadata save carries launch extras forward, so a launch by an older
+// binary can leave an earlier decision behind. Readers must match the complete
+// runtime identity, including same-name respawns. These seeds model recorded
+// launch observations, not physical launches.
 
 // seedLaunchDecision writes the launch decision into the row as a launch of
 // this version records it, bound to tmuxSession.
 func seedLaunchDecision(t *testing.T, storage *Storage, id, tool, tmuxSession string, exported bool) {
 	t.Helper()
-	flag := "json('false')"
-	if exported {
-		flag = "json('true')"
+	row, err := storage.GetDB().LoadInstanceByID(id)
+	if err != nil || row == nil {
+		t.Fatalf("load launch parent %s: %v", id, err)
 	}
-	if _, err := storage.GetDB().DB().Exec(`UPDATE instances SET tool_data = json_set(COALESCE(tool_data, '{}'),
-		'$.pi_socket_exported', `+flag+`, '$.launched_tool', ?, '$.launch_tmux_session', ?) WHERE id = ?`,
-		tool, tmuxSession, id); err != nil {
+	state := statedb.RuntimeState{
+		InstanceID: id, Generation: row.RuntimeGeneration, TmuxSession: tmuxSession,
+		TmuxSocketName: row.TmuxSocketName, LastStartedAt: row.LastStartedAt,
+	}
+	raw, err := json.Marshal(statedb.NewRuntimeLaunchRecord(state, row.Incarnation,
+		statedb.RuntimeLaunchDecision{Tool: tool, PiSocketExported: exported}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.GetDB().DB().Exec(`UPDATE instances SET tool_data = json_patch(COALESCE(tool_data, '{}'), ?) WHERE id = ?`, string(raw), id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -63,9 +68,15 @@ func TestPiLaunchDecision_AFlagRecordedForAnotherTmuxSessionIsNotTrusted(t *test
 		t.Fatal("test setup: the decision recorded for the row's own tmux session is not read back")
 	}
 
-	// The older binary's restart: its outcome write names the new tmux session
-	// and leaves tool_data alone; its full save carries the key forward.
-	if _, err := storage.GetDB().WriteRestartOutcome(w.parent.ID, "agentdeck_pi-parent_0ldb1n", "waiting", "pi"); err != nil {
+	// An older binary publishes a new runtime without a launch decision.
+	previous := w.parent.RuntimeState()
+	next := previous
+	next.Generation++
+	next.TmuxSession = "agentdeck_pi-parent_0ldb1n"
+	if err := storage.GetDB().CommitRuntimeTransition(previous.Generation, w.parent.PersistenceIncarnation(), next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.GetDB().WriteRestartOutcome(next, w.parent.PersistenceIncarnation()); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _, err := storage.LoadWithGroups()
@@ -253,9 +264,8 @@ func TestPiLaunchDecision_AFailedLaunchWriteIsNotCarriedByALaterFullSave(t *test
 	if err := storage.SaveWithGroups([]*Instance{seed}, NewGroupTree([]*Instance{seed})); err != nil {
 		t.Fatal(err)
 	}
-	name := seed.tmuxSession.TmuxName()
 	// An earlier launch without the socket, as its launch write records it.
-	if _, err := storage.GetDB().WriteLaunchDecision(seed.ID, name, "pi", false); err != nil {
+	if _, err := storage.GetDB().WriteLaunchDecision(seed.RuntimeState(), seed.PersistenceIncarnation(), "pi", false); err != nil {
 		t.Fatal(err)
 	}
 	var inst *Instance
@@ -276,7 +286,9 @@ func TestPiLaunchDecision_AFailedLaunchWriteIsNotCarriedByALaterFullSave(t *test
 		t.Fatal(err)
 	}
 	inst.PiSocketExported = true
-	inst.persistLaunchDecision()
+	if err := inst.recordReconciledLaunch(inst.RuntimeState(), &statedb.RuntimeLaunchDecision{Tool: "pi", PiSocketExported: true}); err == nil {
+		t.Fatal("the injected launch-record failure was not returned")
+	}
 	if _, err := db.Exec(`DROP TRIGGER fail_launch_write`); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +297,7 @@ func TestPiLaunchDecision_AFailedLaunchWriteIsNotCarriedByALaterFullSave(t *test
 	}
 	// Another process respawns the pane under the same name without the socket
 	// and records that: the row reads as it did when this process loaded it.
-	if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, name, "pi", false); err != nil {
+	if _, err := storage.GetDB().WriteLaunchDecision(inst.RuntimeState(), inst.PersistenceIncarnation(), "pi", false); err != nil {
 		t.Fatal(err)
 	}
 	// This process saves in full.

@@ -1278,7 +1278,7 @@ func completeForkRuntime(
 		if withStateWorktreeCreated {
 			deps.rollback(opts.WorktreeRepoRoot, opts.WorktreePath, opts.WorktreeBranch)
 		}
-		return nil, fmt.Errorf("cannot fork an Antigravity session into a Docker sandbox")
+		return forkCompletion{}, fmt.Errorf("cannot fork an Antigravity session into a Docker sandbox")
 	}
 
 	// Apply sandbox config to forked instance.
@@ -1291,7 +1291,7 @@ func completeForkRuntime(
 				if withStateWorktreeCreated {
 					deps.rollback(opts.WorktreeRepoRoot, opts.WorktreePath, opts.WorktreeBranch)
 				}
-				return nil, fmt.Errorf("cannot rebuild the forked pi command: %w", err)
+				return forkCompletion{}, fmt.Errorf("cannot rebuild the forked pi command: %w", err)
 			}
 		}
 	}

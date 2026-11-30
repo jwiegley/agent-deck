@@ -32,7 +32,12 @@ func forceSetStartedStatus(t *testing.T, home, id string, status session.Status,
 	found := false
 	for _, inst := range instances {
 		if inst.ID == id {
-			inst.Status = status
+			if err := storage.GetDB().WriteStatus(id, string(status), inst.Tool); err != nil {
+				t.Fatalf("write status: %v", err)
+			}
+			if _, err := storage.GetDB().DB().Exec("UPDATE instance_runtime_state SET last_started_at = ? WHERE instance_id = ?", startedAt.UnixNano(), id); err != nil {
+				t.Fatalf("write start timestamp: %v", err)
+			}
 			inst.LastStartedAt = startedAt
 			// Created before it started, and past the 1.5 s start grace.
 			inst.CreatedAt = startedAt.Add(-time.Minute)
@@ -99,11 +104,11 @@ func TestSessionRemove_AllErroredJudgesTheStatusListShows(t *testing.T) {
 	deadID := addTestSession(t, home, filepath.Join(home, "dead"), "died")
 	forceSetStartedStatus(t, home, deadID, session.StatusError, time.Now().Add(-time.Hour))
 	freshID := addTestSession(t, home, filepath.Join(home, "fresh"), "never-started")
-	blinkID := addTestSession(t, home, filepath.Join(home, "blink"), "mid-restart")
-	forceSetStartedStatus(t, home, blinkID, session.StatusIdle, time.Now().Add(-time.Hour))
 	if got := listStatusOf(t, home, freshID); got != "idle" {
 		t.Fatalf("list shows a never-started session as %q, want idle", got)
 	}
+	blinkID := addTestSession(t, home, filepath.Join(home, "blink"), "mid-restart")
+	forceSetStartedStatus(t, home, blinkID, session.StatusIdle, time.Now().Add(-time.Hour))
 	stdout, stderr, code := runAgentDeck(t, home, "session", "remove", "--all-errored", "--json")
 	if code != 0 {
 		t.Fatalf("--all-errored failed (exit %d) stdout=%s stderr=%s", code, stdout, stderr)

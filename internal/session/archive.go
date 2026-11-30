@@ -62,7 +62,6 @@ func (i *Instance) SetSupersededByThreadSafe(id string) {
 func (i *Instance) MarkStopped() {
 	i.mu.Lock()
 	i.Status = StatusStopped
-	i.stopRevision++
 	i.clearAuthHoldLocked()
 	i.mu.Unlock()
 }

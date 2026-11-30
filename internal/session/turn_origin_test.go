@@ -87,7 +87,7 @@ func TestHeartbeatRulesDocsPointAtStandingOrders(t *testing.T) {
 // section must still be recognised as generated (and migrated).
 func TestStandingOrdersSectionIsAMigratableGeneration(t *testing.T) {
 	gens := conductorInstructionsGenerations(conductorSharedClaudeMDTemplate)
-	if len(gens) == 0 || gens[0] != preStandingOrdersConductorInstructionsTemplate(conductorSharedClaudeMDTemplate) ||
+	if len(gens) == 0 || gens[0] != preStandingOrdersConductorInstructionsTemplate(preQueuedCountConductorInstructionsTemplate(conductorSharedClaudeMDTemplate)) ||
 		strings.Contains(gens[0], "## Standing Orders") {
 		t.Fatal("the generation before Standing Orders must be the newest predecessor")
 	}
