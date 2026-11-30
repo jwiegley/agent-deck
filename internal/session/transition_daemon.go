@@ -659,6 +659,8 @@ func (d *TransitionDaemon) pruneDeletedProfiles(profiles []string) {
 		writer.Stop(journalFlushTimeout)
 	})
 	retireProfiles(d.pollState, active, nil)
+	retireProfiles(d.idleTimeouts, active, nil)
+	retireProfiles(d.substateRecorders, active, nil)
 	retireProfiles(d.ledgers, active, func(ledger *comms.Ledger) {
 		if ledger != nil {
 			_ = ledger.Close()
