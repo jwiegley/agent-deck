@@ -344,6 +344,18 @@ func seedForeignRecoveredWorktree(t *testing.T, sb *harness.Sandbox, id, worktre
 	return row.TmuxSession
 }
 
+func requireOwnershipRefusal(t *testing.T, out string, err error, id string) {
+	t.Helper()
+	var result struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err == nil || json.Unmarshal([]byte(out), &result) != nil || result.Code != "INVALID_OPERATION" ||
+		!strings.Contains(result.Error, "live runtime ownership is unproven") || !strings.Contains(result.Error, id) {
+		t.Fatalf("expected ownership refusal for %s, got %v: %s", id, err, out)
+	}
+}
+
 func TestRemoveKeepsForeignRecoveredWorktree(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -359,23 +371,15 @@ func TestRemoveKeepsForeignRecoveredWorktree(t *testing.T) {
 			name := seedForeignRecoveredWorktree(t, sb, id, worktree, repo)
 
 			out, err := runRemoveCLI(t, sb, tc.args...)
-			if err != nil {
-				t.Fatalf("remove recovered row: %v\n%s", err, out)
-			}
-			if loadSandboxRow(t, sb, id) != nil {
-				t.Fatal("the recovered registry row remains")
+			requireOwnershipRefusal(t, out, err, id)
+			if loadSandboxRow(t, sb, id) == nil {
+				t.Fatal("refusal discarded the recovered registry row")
 			}
 			if _, err := os.Stat(worktree); err != nil {
 				t.Errorf("the owner lost its worktree: %v", err)
 			}
 			if !tmuxSessionAlive(sb, name) {
 				t.Error("the owner lost its live tmux session")
-			}
-			var result struct {
-				WorktreeKept bool `json:"worktree_kept"`
-			}
-			if err := json.Unmarshal([]byte(out), &result); err != nil || !result.WorktreeKept {
-				t.Errorf("worktree_kept must report the retained worktree: %v\n%s", err, out)
 			}
 		})
 	}
@@ -403,32 +407,17 @@ func TestSessionRemove_AllErroredKeepsWorktreeSharedWithFailedStop(t *testing.T)
 	killPaneKeepScope(t, sb, local.TmuxSession)
 
 	out, err := runRemoveCLI(t, sb, "session", "remove", "--all-errored", "--prune-worktree", "--json")
-	if err != nil {
-		t.Fatalf("remove errored rows: %v\n%s", err, out)
-	}
-	var result struct {
-		Removed []struct {
-			ID           string `json:"id"`
-			WorktreeKept bool   `json:"worktree_kept"`
-		} `json:"removed"`
-	}
-	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Removed) != 2 ||
-		result.Removed[0].ID != foreignID || result.Removed[1].ID != localID {
-		t.Fatalf("expected the foreign row to be removed first: %v\n%s", err, out)
-	}
-	for _, row := range result.Removed {
-		if loadSandboxRow(t, sb, row.ID) != nil {
-			t.Errorf("registry row %s remains", row.ID)
-		}
-		if !row.WorktreeKept {
-			t.Errorf("removing %s did not retain the shared worktree", row.ID)
+	requireOwnershipRefusal(t, out, err, foreignID)
+	for _, id := range []string{foreignID, localID} {
+		if loadSandboxRow(t, sb, id) == nil {
+			t.Errorf("registry row %s lost after refusal", id)
 		}
 	}
 	if _, err := os.Stat(worktree); err != nil {
 		t.Errorf("the foreign session lost its worktree: %v", err)
 	}
-	if !tmuxSessionAlive(sb, foreignName) || tmuxSessionAlive(sb, local.TmuxSession) {
-		t.Error("the foreign scope must survive and the local scope must stop")
+	if !tmuxSessionAlive(sb, foreignName) || !tmuxSessionAlive(sb, local.TmuxSession) {
+		t.Error("refusal on the first row must leave both tmux sessions intact")
 	}
 }
 
