@@ -84,6 +84,9 @@ func TestLoadMenuSnapshot_QuietShellReuseYieldsToPaneChange(t *testing.T) {
 		}
 	}
 
+	// The first probe can publish a new status. Reload once so the memo key
+	// reflects that committed status before measuring an unchanged pane.
+	reloadCharged(t, svc)
 	quiet, _ := reloadCharged(t, svc)
 	t.Logf("unchanged panes: %d tmux processes for %d shells", quiet, n)
 	// The shared session and pane listings are the only processes left.
@@ -108,7 +111,7 @@ func TestLoadMenuSnapshot_QuietShellReuseYieldsToPaneChange(t *testing.T) {
 
 	// respawn-pane -k with a silent command changes pane_current_command
 	// without new output.
-	tmuxCmd("respawn-pane", "-k", "-t", "agentdeck_mp-0002", "sleep 300")
+	tmuxCmd("respawn-pane", "-k", "-t", "agentdeck_mp-0002", "sleep", "300")
 	time.Sleep(500 * time.Millisecond) // let the new process become the foreground command
 	commanded, _ := reloadCharged(t, svc)
 	t.Logf("after a foreground command change: %d tmux processes (unchanged %d)", commanded, quiet)
