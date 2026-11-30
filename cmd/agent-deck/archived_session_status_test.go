@@ -121,7 +121,14 @@ func openSubprocessDB(t *testing.T, home string) *statedb.StateDB {
 func setStoredStatus(t *testing.T, home, id string, status session.Status) {
 	t.Helper()
 	db := openSubprocessDB(t, home)
-	if err := db.PersistInstanceStatusesTx([]statedb.InstanceStatusUpdate{{ID: id, Status: string(status)}}); err != nil {
+	row, err := db.LoadInstanceByID(id)
+	if err != nil || row == nil {
+		t.Fatalf("load session %s: %v", id, err)
+	}
+	if err := db.PersistInstanceStatusesTx([]statedb.InstanceStatusUpdate{{
+		ID: id, Incarnation: row.Incarnation, Status: string(status),
+		Generation: row.RuntimeGeneration, StatusRevision: row.StatusRevision, Versioned: true,
+	}}); err != nil {
 		t.Fatal(err)
 	}
 }

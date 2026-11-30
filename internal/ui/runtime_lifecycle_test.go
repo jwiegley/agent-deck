@@ -54,7 +54,7 @@ func TestRuntimeLifecycle_StaleRestartCompletionIsIgnored(t *testing.T) {
 func TestRuntimeLifecycle_OutOfOrderReloadKeepsCanonicalReferences(t *testing.T) {
 	setXDGTestHome(t)
 	statedb.SetGlobal(nil)
-	h := NewHomeWithProfileAndMode("_runtime_lifecycle_out_of_order_reload")
+	h := NewHomeWithProfileAndMode("_runtime_lifecycle_out_of_order_reload", false)
 	if h.storage == nil {
 		t.Fatal("storage unavailable")
 	}
@@ -507,7 +507,7 @@ func TestRuntimeLifecycle_DelayedArchiveMessagePreservesSameIDReplacement(t *tes
 func TestRuntimeLifecycle_WebCreateSeedsBeforeStartAndKeepsPartialSuccess(t *testing.T) {
 	setXDGTestHome(t)
 	statedb.SetGlobal(nil)
-	h := NewHomeWithProfileAndMode("_runtime_lifecycle_web_seed")
+	h := NewHomeWithProfileAndMode("_runtime_lifecycle_web_seed", false)
 	if h.storage == nil {
 		t.Fatal("storage unavailable")
 	}
@@ -538,7 +538,7 @@ func TestRuntimeLifecycle_WebCreateSeedsBeforeStartAndKeepsPartialSuccess(t *tes
 		}
 	}
 
-	id, err := m.CreateSession("web", "shell", t.TempDir(), "work", "", "")
+	id, err := m.CreateSession("web", "shell", t.TempDir(), "work", "", "", "")
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -626,7 +626,7 @@ func TestRuntimeLifecycle_LoadSessionsRunsStartupReconciliation(t *testing.T) {
 func TestRuntimeLifecycle_LoadMessageDoesNotRunStartupInventory(t *testing.T) {
 	setXDGTestHome(t)
 	statedb.SetGlobal(nil)
-	h := NewHomeWithProfileAndMode("_runtime_lifecycle_async_startup")
+	h := NewHomeWithProfileAndMode("_runtime_lifecycle_async_startup", false)
 	if h.storage == nil {
 		t.Fatal("storage unavailable")
 	}
@@ -1031,7 +1031,7 @@ func TestRuntimeLifecycle_HomeBindingObservationsRejectTransitionRaces(t *testin
 
 func TestRuntimeLifecycle_TransitionReloadCompletionSaveKeepsCanonicalRuntime(t *testing.T) {
 	setXDGTestHome(t)
-	h := NewHomeWithProfileAndMode("_runtime_lifecycle_reload")
+	h := NewHomeWithProfileAndMode("_runtime_lifecycle_reload", false)
 	if h.storage == nil {
 		t.Fatal("storage unavailable")
 	}

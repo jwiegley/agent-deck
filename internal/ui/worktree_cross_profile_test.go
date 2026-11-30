@@ -84,7 +84,7 @@ func TestTUIDelete_KeepsWorktreeUsedByOtherProfile(t *testing.T) {
 func TestTUIFinish_KeepsWorktreeUsedByOtherProfile(t *testing.T) {
 	h, inst, wt, repo := crossProfileWorktreeFixture(t, "_test_xp_tui_finish")
 	// The dialog found no sharer in this profile (shared=false).
-	_ = h.finishWorktree(inst, inst.ID, inst.Title, "feat-shared", repo, wt, false, "", false, false)()
+	_ = h.finishWorktree(inst, inst.CaptureRuntimeSelection(), inst.ID, inst.Title, "feat-shared", repo, wt, false, "", false, false)()
 	requireWorktreeAndBranch(t, wt, repo, "TUI finish")
 }
 

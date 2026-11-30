@@ -150,7 +150,7 @@ func TestRuntimeLifecycle_StatusProbe_UnobservedKeepsFormNoVerdict(t *testing.T)
 		{"grace window keeps stopped", StatusStopped, true, StatusStopped, true},
 		{"no tmux session keeps stopped", StatusStopped, false, StatusStopped, true},
 		{"no tmux session keeps queued", StatusQueued, false, StatusQueued, true},
-		{"grace window reads starting (verdict)", StatusError, true, StatusStarting, false},
+		{"grace window keeps failed start", StatusError, true, StatusError, true},
 		{"no tmux session classifies the death (verdict)", StatusRunning, false, StatusError, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

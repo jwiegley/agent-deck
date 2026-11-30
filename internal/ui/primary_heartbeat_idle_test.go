@@ -151,13 +151,12 @@ func TestBackgroundStatusUpdate_HeadlessDoesNotPollHydratedInstances(t *testing.
 			tmux.SetServerAliveForTest(t, true)
 
 			h := newHomeForSnapshotTest()
-			h.lastPersistedStatus = make(map[string]string)
 			h.SetHeadless(tc.headless)
 			h.instances = []*session.Instance{{ID: "hydrated", Title: "hydrated", Tool: "claude", Status: session.StatusIdle}}
 			h.backgroundStatusUpdate()
 
-			if _, persisted := h.lastPersistedStatus["hydrated"]; persisted != tc.wantPersist {
-				t.Fatalf("sweep persisted the hydrated instance's status = %v, want %v", persisted, tc.wantPersist)
+			if _, polled := h.sweepEvidence["hydrated"]; polled != tc.wantPersist {
+				t.Fatalf("sweep tracked hydrated instance = %v, want %v", polled, tc.wantPersist)
 			}
 		})
 	}

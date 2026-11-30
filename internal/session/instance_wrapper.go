@@ -778,7 +778,7 @@ func (i *Instance) loadCustomPatternsFromConfig(sess *tmux.Session) {
 		return
 	}
 	sess.SetPreEnterDelay(preEnterDelayForTool(i.Tool))
-	i.tmuxSession.SetPasteOnly(pasteOnlyForTool(i.Tool))
+	sess.SetPasteOnly(pasteOnlyForTool(i.Tool))
 	i.tmuxSession.SetSubmitKey(submitKeyForTool(i.Tool))
 	i.tmuxSession.SetShellFallbackAgent(i.shellFallbackProgram())
 	i.tmuxSession.SetAgentPrograms(i.agentPrograms())
