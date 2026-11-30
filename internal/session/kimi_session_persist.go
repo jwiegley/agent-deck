@@ -94,10 +94,10 @@ func (i *Instance) prepareKimiResume() {
 	changed := i.KimiSessionID != record.ID || !i.kimiBoundAt.Equal(at)
 	i.KimiSessionID = record.ID
 	i.kimiBoundAt = at
-	i.mu.Unlock()
 	if changed {
-		i.persistKimiSessionBinding(record.ID, at)
+		i.persistKimiSessionBindingLocked(record.ID, at)
 	}
+	i.mu.Unlock()
 }
 
 func (i *Instance) clearKimiOwnedSessionID() {
@@ -162,8 +162,8 @@ func ReadKimiDetectedAtFromToolData(td json.RawMessage) time.Time {
 	return time.Unix(blob.At, 0).UTC()
 }
 
-func (i *Instance) persistKimiSessionBinding(sessionID string, detectedAt time.Time) {
-	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
+func (i *Instance) persistKimiSessionBindingLocked(sessionID string, detectedAt time.Time) {
+	err := i.withOwningStateDBLocked(func(db *statedb.StateDB) error {
 		return db.WriteKimiSessionBinding(i.ID, sessionID, detectedAt)
 	})
 	if errors.Is(err, errNoStateDB) {
@@ -187,7 +187,7 @@ func (i *Instance) bindKimiSessionFromHook(sessionID, hookSource, hookEvent, cli
 	if sessionID == i.KimiSessionID {
 		if at.After(i.kimiBoundAt) {
 			i.kimiBoundAt = at
-			i.persistKimiSessionBinding(sessionID, at)
+			i.persistKimiSessionBindingLocked(sessionID, at)
 		}
 		return true
 	}
@@ -213,6 +213,6 @@ func (i *Instance) bindKimiSessionFromHook(sessionID, hookSource, hookEvent, cli
 	})
 	i.KimiSessionID = sessionID
 	i.kimiBoundAt = at
-	i.persistKimiSessionBinding(sessionID, at)
+	i.persistKimiSessionBindingLocked(sessionID, at)
 	return true
 }
