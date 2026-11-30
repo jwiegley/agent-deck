@@ -127,11 +127,12 @@ func (i *Instance) clearSessionBindingForFreshStart() {
 		i.CopilotStartedAt = 0
 	}
 
+	var antigravityTmux *tmux.Session
+	var hadAntigravityBinding bool
 	if i.Tool == "antigravity" {
 		// Drop the binding, its timestamp and the launch-recorded tmux env so
 		// a fresh restart opens a new conversation instead of resuming the old.
-		i.mu.Lock()
-		hadBinding := i.AntigravitySessionID != ""
+		hadAntigravityBinding = i.AntigravitySessionID != ""
 		i.AntigravitySessionID = ""
 		i.AntigravityDetectedAt = time.Time{}
 		i.antigravityForkParentID = ""
@@ -139,14 +140,7 @@ func (i *Instance) clearSessionBindingForFreshStart() {
 		i.antigravityPendingAt = time.Time{}
 		i.antigravityBindingPending = false
 		i.antigravitySessionCleared = true
-		tmuxSess := i.tmuxSession
-		i.mu.Unlock()
-		if tmuxSess != nil {
-			_ = tmuxSess.UnsetEnvironment("ANTIGRAVITY_SESSION_ID")
-		}
-		if hadBinding {
-			i.persistAntigravitySessionBinding("", time.Time{})
-		}
+		antigravityTmux = i.tmuxSession
 	}
 
 	if i.Tool == "hermes" {
@@ -162,7 +156,7 @@ func (i *Instance) clearSessionBindingForFreshStart() {
 	if i.Tool == "kimi" {
 		i.KimiSessionID = ""
 		i.kimiBoundAt = time.Time{}
-		i.persistKimiSessionBinding("", time.Unix(0, 0))
+		i.persistKimiSessionBindingLocked("", time.Unix(0, 0))
 		i.clearKimiOwnedSessionID()
 	}
 
@@ -194,6 +188,13 @@ func (i *Instance) clearSessionBindingForFreshStart() {
 		i.genericSessionIDCleared = true
 	}
 	i.mu.Unlock()
+
+	if antigravityTmux != nil {
+		_ = antigravityTmux.UnsetEnvironment("ANTIGRAVITY_SESSION_ID")
+	}
+	if hadAntigravityBinding {
+		i.persistAntigravitySessionBinding("", time.Time{})
+	}
 
 	if !clearGeneric {
 		return
