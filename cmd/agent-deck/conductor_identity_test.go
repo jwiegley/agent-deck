@@ -163,13 +163,15 @@ func TestConductorTeardownRemove_RenamedAndDecorated(t *testing.T) {
 func TestConductorTeardownUsesStoredProfile(t *testing.T) {
 	testutil.RequireTmux(t)
 	for _, tc := range []struct {
-		owner string
-		code  int
+		name, owner string
+		managed     bool
+		code        int
 	}{
-		{"work", 0},
-		{"personal", 1},
+		{"managed", "work", true, 0},
+		{"same profile without proof", "work", false, 1},
+		{"foreign profile", "personal", false, 1},
 	} {
-		t.Run(tc.owner, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			sandboxConductorHome(t)
 			home := os.Getenv("HOME")
 			if err := session.SaveConductorMeta(&session.ConductorMeta{Name: "ops", Profile: "work"}); err != nil {
@@ -181,21 +183,37 @@ func TestConductorTeardownUsesStoredProfile(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = storage.Close() })
 
-			sess := &tmux.Session{Name: "agentdeck_recovered-conductor_" + tc.owner}
-			if out, err := exec.Command("tmux", "new-session", "-d", "-s", sess.Name, "sleep 120").CombinedOutput(); err != nil {
-				t.Fatalf("new tmux session: %v (%s)", err, out)
-			}
-			t.Cleanup(func() { _ = sess.KillAndWait() })
-			if err := sess.SetEnvironment("AGENTDECK_PROFILE", tc.owner); err != nil {
-				t.Fatal(err)
-			}
 			inst := session.NewInstanceWithGroupAndTool("conductor-ops", home, "conductor", "shell")
 			inst.IsConductor = true
 			inst.ConductorName = "ops"
-			inst.CreatedAt = time.Time{}
-			inst.SetTmuxSessionForTest(sess)
-			if err := storage.SaveWithGroups([]*session.Instance{inst}, nil); err != nil {
-				t.Fatal(err)
+			if tc.managed {
+				if err := storage.InsertSessionAndVerify(inst, nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.Start(); err != nil {
+					t.Fatalf("start managed conductor: %v", err)
+				}
+			} else {
+				sess := &tmux.Session{Name: "agentdeck_recovered-conductor_" + tc.owner}
+				if out, err := exec.Command("tmux", "new-session", "-d", "-s", sess.Name, "sleep 120").CombinedOutput(); err != nil {
+					t.Fatalf("new tmux session: %v (%s)", err, out)
+				}
+				t.Cleanup(func() { _ = sess.KillAndWait() })
+				if err := sess.SetEnvironment("AGENTDECK_PROFILE", tc.owner); err != nil {
+					t.Fatal(err)
+				}
+				inst.CreatedAt = time.Time{}
+				inst.SetTmuxSessionForTest(sess)
+				if err := storage.SaveWithGroups([]*session.Instance{inst}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sess := inst.GetTmuxSession()
+			if tc.managed {
+				t.Cleanup(func() { _ = sess.KillAndWait() })
+			}
+			if alive, err := sess.ProbeExists(); err != nil || !alive {
+				t.Fatalf("missing live fixture: alive=%v err=%v", alive, err)
 			}
 
 			out, stderr, code := runAgentDeck(t, home, "conductor", "teardown", "ops", "--json")
@@ -205,7 +223,7 @@ func TestConductorTeardownUsesStoredProfile(t *testing.T) {
 			if alive, err := sess.ProbeExists(); err != nil || alive != (tc.code != 0) {
 				t.Errorf("teardown left session alive=%v, err=%v", alive, err)
 			}
-			if tc.code != 0 && !strings.Contains(out+stderr, "belongs to another profile") {
+			if tc.code != 0 && !strings.Contains(out+stderr, session.ErrRuntimeOwnershipUnproven.Error()) {
 				t.Errorf("teardown did not report the failed stop: %s %s", out, stderr)
 			}
 		})
