@@ -24,12 +24,11 @@ func (i *Instance) UpdateClaudeSession(excludeIDs map[string]bool) {
 	if !IsClaudeCompatible(tool) {
 		return
 	}
-	i.updateClaudeSession(excludeIDs)
+	i.updateClaudeSession(excludeIDs, observation, tool)
 }
 
-// updateClaudeSession is UpdateClaudeSession for a caller that already
-// checked the tool is Claude-compatible (a status pass, from its config).
-func (i *Instance) updateClaudeSession(excludeIDs map[string]bool) {
+// updateClaudeSession uses the runtime observation captured before reading tmux.
+func (i *Instance) updateClaudeSession(excludeIDs map[string]bool, observation RuntimeBindingObservation, tool string) {
 	// Read from tmux environment (set by capture-resume pattern)
 	if sessionID := i.GetSessionIDFromTmux(); sessionID != "" {
 		rejected := false

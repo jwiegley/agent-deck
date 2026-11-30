@@ -180,7 +180,7 @@ func (h *Home) processHookPass() {
 		return
 	}
 	if db := statedb.GetGlobal(); db != nil {
-		_ = h.persistPolledStatuses(db, changed)
+		h.recordPolledSubstates(db, changed)
 	}
 	h.cachedStatusCounts.valid.Store(false)
 	h.publishWebSessionStates(instances)

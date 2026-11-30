@@ -269,8 +269,8 @@ func NewTransitionDaemon() *TransitionDaemon {
 
 		lastDesktopNotify: map[string]string{},
 		pollState:         map[string]map[string]instancePollingState{},
-		idleTimeouts:     map[string]*daemonIdleTimeouts{},
-		idleTimeoutEvery: daemonIdleTimeoutTickEvery,
+		idleTimeouts:      map[string]*daemonIdleTimeouts{},
+		idleTimeoutEvery:  daemonIdleTimeoutTickEvery,
 	}
 }
 

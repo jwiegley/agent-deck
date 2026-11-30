@@ -3087,6 +3087,10 @@ func installBridgeDaemonSystemd() (string, error) {
 	units[0].Content = []byte(unitContent)
 	err = replaceSystemdUnits(systemdBridgeServiceName, units, systemdBridgeServiceName)
 	if errors.Is(err, errSystemdUserUnavailable) {
+		logDir, dirErr := ConductorDir()
+		if dirErr != nil {
+			return "", fmt.Errorf("%w (common in containers/VMs without lingering)", err)
+		}
 		return "", fmt.Errorf("%w (common in containers/VMs without lingering); run manually: python3 %s/bridge.py", err, logDir)
 	}
 	return unitPath, err

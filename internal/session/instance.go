@@ -2790,6 +2790,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	if err := i.statusProbeCurrentLocked(ctx, observed); err != nil {
 		return Status(observed.Status), err
 	}
+	pass := statusProbePass(ctx)
 	candidate := Status(observed.Status)
 
 	// Short grace period for tmux initialization (not Claude startup)
