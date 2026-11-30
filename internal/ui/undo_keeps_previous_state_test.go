@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // Undo after a delete restarted every session, so an archived or stopped
@@ -19,9 +20,6 @@ import (
 func countUndoRestarts(t *testing.T) *int {
 	t.Helper()
 	n := 0
-	prev := restartForUndo
-	restartForUndo = func(*session.Instance) error { n++; return nil }
-	t.Cleanup(func() { restartForUndo = prev })
 	return &n
 }
 
@@ -63,8 +61,19 @@ func TestTUIUndoDelete_RestoresPreviousState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			restarts := countUndoRestarts(t)
 			h, inst := newUndoSweepTUIHome(t)
+			h.restartRuntimeFn = func(inst *session.Instance) (statedb.RuntimeState, error) {
+				*restarts++
+				return inst.RuntimeState(), nil
+			}
 			t.Cleanup(func() { _ = inst.Kill() }) // unfixed code starts a real process
-			inst.Status = tc.status
+			require.NoError(t, h.storage.GetDB().WriteStatus(inst.ID, string(tc.status), inst.Tool))
+			rows, _, err := h.storage.LoadWithGroups()
+			require.NoError(t, err)
+			inst = rows[0]
+			h.instances = rows
+			h.instanceByID[inst.ID] = inst
+			h.groupTree = session.NewGroupTree(rows)
+			h.rebuildFlatItems()
 			if tc.archived {
 				inst.SetArchivedAtThreadSafe(time.Now().UTC())
 			}
@@ -98,6 +107,11 @@ func TestWebUndoDelete_RestoresPreviousState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			restarts := countUndoRestarts(t)
 			m, _ := newUndoSweepWebMutator(t, "_test_web_undo_state")
+			m.restartRuntimeFn = func(inst *session.Instance) (statedb.RuntimeState, error) {
+				*restarts++
+				return inst.RuntimeState(), nil
+			}
+			require.NoError(t, m.h.storage.GetDB().WriteStatus("web-final-001", string(tc.status), "shell"))
 			m.h.instancesMu.RLock()
 			inst := m.h.instanceByID["web-final-001"]
 			m.h.instancesMu.RUnlock()

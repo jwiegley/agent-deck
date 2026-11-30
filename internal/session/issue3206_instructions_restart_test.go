@@ -246,8 +246,7 @@ func TestIssue3206_InstructionsFileDeliveredAtStartRestartResume(t *testing.T) {
 				stageConversation(t, home, inst.ProjectPath, resumeID)
 			case "codex":
 				resumeID = "019a3206-0000-7000-8000-000000003206"
-				inst.CodexSessionID = resumeID
-				inst.CodexDetectedAt = time.Now()
+				require.NoError(t, inst.PublishRuntimeBindingObservation(inst.CaptureRuntimeBindingObservation("codex"), resumeID, time.Now()))
 				writeRollout(t, CodexHomeDirForInstance(inst), resumeID, inst.ProjectPath, "", "", time.Now())
 			}
 			resumed := issue3206Reload(t, storage, inst)

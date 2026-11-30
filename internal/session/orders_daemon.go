@@ -3,7 +3,6 @@ package session
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -141,53 +140,61 @@ func InstallOrdersDaemon() (string, error) {
 	}
 }
 
-func installOrdersSystemd() (string, error) {
-	if !systemdUserAvailable() {
-		return "", fmt.Errorf("systemd user session not available; run 'agent-deck orders tick --all' every minute from cron")
-	}
+func systemdOrdersUnits() ([]systemdUnitFile, error) {
 	dir, err := SystemdUserDir()
+	if err != nil {
+		return nil, err
+	}
+	return []systemdUnitFile{
+		{Name: SystemdOrdersServiceName(), Path: filepath.Join(dir, SystemdOrdersServiceName())},
+		{Name: SystemdOrdersTimerName(), Path: filepath.Join(dir, SystemdOrdersTimerName())},
+	}, nil
+}
+
+func installOrdersSystemd() (string, error) {
+	units, err := systemdOrdersUnits()
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	timer := SystemdOrdersTimerName()
+	if err := requireOwnedSystemdUnits(timer, units); err != nil {
+		return "", err
+	}
+	if !systemdUserAvailableCheck() {
+		return "", fmt.Errorf("%w; run 'agent-deck orders tick --all' every minute from cron", errSystemdUserUnavailable)
+	}
+	if err := os.MkdirAll(filepath.Dir(units[0].Path), 0o755); err != nil {
 		return "", fmt.Errorf("creating systemd user dir: %w", err)
 	}
 	svc, err := GenerateSystemdOrdersService()
 	if err != nil {
 		return "", fmt.Errorf("generating orders service: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, SystemdOrdersServiceName()), []byte(svc), 0o644); err != nil {
-		return "", fmt.Errorf("writing orders service: %w", err)
+	units[0].Content = []byte(svc)
+	units[1].Content = []byte(GenerateSystemdOrdersTimer())
+	if err := replaceSystemdUnits(timer, units, timer); err != nil {
+		return "", err
 	}
-	timerPath := filepath.Join(dir, SystemdOrdersTimerName())
-	if err := os.WriteFile(timerPath, []byte(GenerateSystemdOrdersTimer()), 0o644); err != nil {
-		return "", fmt.Errorf("writing orders timer: %w", err)
-	}
-	_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
-	if err := exec.Command("systemctl", "--user", "enable", "--now", SystemdOrdersTimerName()).Run(); err != nil { //nolint:gosec // G204: fixed argv
-		return "", fmt.Errorf("enabling orders timer: %w", err)
-	}
-	return timerPath, nil
+	return units[1].Path, nil
 }
 
 func installOrdersLaunchd() (string, error) {
-	plist, err := GenerateOrdersLaunchdPlist()
+	path, err := ordersLaunchdPath()
 	if err != nil {
 		return "", err
 	}
-	path, err := ordersLaunchdPath()
+	if err := requireOwnedServiceFile(ordersLaunchdLabel, path); err != nil {
+		return "", err
+	}
+	plist, err := GenerateOrdersLaunchdPlist()
 	if err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	_ = exec.Command("launchctl", "unload", path).Run()
-	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
-		return "", fmt.Errorf("writing orders plist: %w", err)
-	}
-	if err := exec.Command("launchctl", "load", path).Run(); err != nil {
-		return "", fmt.Errorf("plist written but failed to load: %w", err)
+	if err := replaceLaunchAgent(ordersLaunchdLabel, path, []byte(plist)); err != nil {
+		return "", err
 	}
 	return path, nil
 }
@@ -201,30 +208,13 @@ func UninstallOrdersDaemon() error {
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			return nil
-		}
-		_ = exec.Command("launchctl", "unload", path).Run()
-		return os.Remove(path)
+		return removeLaunchAgent(ordersLaunchdLabel, path, false)
 	case platform.PlatformLinux, platform.PlatformWSL2:
-		dir, err := SystemdUserDir()
+		units, err := systemdOrdersUnits()
 		if err != nil {
 			return err
 		}
-		timerPath := filepath.Join(dir, SystemdOrdersTimerName())
-		if _, err := os.Stat(timerPath); os.IsNotExist(err) {
-			return nil
-		}
-		if err := exec.Command("systemctl", "--user", "disable", "--now", SystemdOrdersTimerName()).Run(); err != nil { //nolint:gosec // G204: fixed argv
-			return fmt.Errorf("stopping orders timer: %w", err)
-		}
-		if err := os.Remove(timerPath); err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(dir, SystemdOrdersServiceName())); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+		return removeSystemdUnits(SystemdOrdersTimerName(), units, SystemdOrdersTimerName(), true)
 	}
 	return nil
 }
@@ -236,13 +226,17 @@ func OrdersDaemonInstalled() bool {
 		if err != nil {
 			return false
 		}
-		_, err = os.Stat(path)
+		_, err = os.Lstat(path)
 		return err == nil
 	}
-	dir, err := SystemdUserDir()
+	units, err := systemdOrdersUnits()
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(filepath.Join(dir, SystemdOrdersTimerName()))
-	return err == nil
+	for _, unit := range units {
+		if _, err := os.Lstat(unit.Path); err == nil {
+			return true
+		}
+	}
+	return false
 }

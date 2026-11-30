@@ -59,7 +59,11 @@ func TestSessionFork_TheForkRecordsItsLaunchedTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handleSessionFork(profile, []string{"pi-parent", "-t", "pi-child"})
+	stdout, stderr, code := runAgentDeckEnv(t, home, "", []string{"XDG_DATA_HOME=" + short},
+		"-p", profile, "session", "fork", "pi-parent", "-t", "pi-child")
+	if code != 0 {
+		t.Fatalf("session fork: exit %d: %s %s", code, stdout, stderr)
+	}
 
 	instances, _, err := storage.LoadWithGroups()
 	if err != nil {
