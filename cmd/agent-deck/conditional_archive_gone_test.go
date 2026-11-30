@@ -327,20 +327,21 @@ func TestArchiveGoneWorker(t *testing.T) {
 		}
 	})
 	t.Run("reload sees a row changed before the guard was read", func(t *testing.T) {
-		inst, _ := seed(t, "gone-reload")
-		row, err := db.LoadInstanceByID(inst.ID)
-		if err != nil || row == nil {
-			t.Fatalf("load: %v", err)
+		inst, guard := seed(t, "gone-reload")
+		const sessionID = "3135bbbb-0000-4000-8000-000000000009"
+		// A metadata save cannot replace an authoritative runtime binding.
+		binding, _, err := db.ReadRuntimeBinding(inst.ID, "claude")
+		if err != nil {
+			t.Fatal(err)
 		}
-		row.ToolData = json.RawMessage(`{"claude_session_id":"3135bbbb-0000-4000-8000-000000000009"}`)
-		if err := db.SaveInstance(row); err != nil {
+		if _, err := db.CommitRuntimeBinding(inst.ID, guard.Incarnation, guard.Generation, "claude", binding.Revision, sessionID); err != nil {
 			t.Fatal(err)
 		}
 		fresh, peers, err := reloadArchiveTarget(storage, inst.ID)
 		if err != nil || len(peers) == 0 {
 			t.Fatal(err)
 		}
-		if fresh.ClaudeSessionID != "3135bbbb-0000-4000-8000-000000000009" {
+		if fresh.ClaudeSessionID != sessionID {
 			t.Fatalf("reloaded identity %q, want the stored one", fresh.ClaudeSessionID)
 		}
 		if err := db.SetArchived(inst.ID, time.Now()); err != nil {
