@@ -2,11 +2,14 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
 func TestHookCleanupKimiOwnedSession(t *testing.T) {
@@ -203,44 +206,58 @@ func TestKimiOwnedSessionIDValidation(t *testing.T) {
 	}
 }
 
-// TestRestartKimiSeedFailureRestoresLiveBinding covers a failure after the
-// fallback recreate has replaced the in-memory tmux binding but before the
-// replacement has been started. The initial restart generation seed succeeds;
-// the kill-session shim then makes the later waiting-baseline seed fail while
-// leaving the old pane alive. Restart must not strand that pane by retaining
-// the name of a replacement that does not exist.
-func TestRestartKimiSeedFailureRestoresLiveBinding(t *testing.T) {
+// Restart may reach the waiting-baseline seed only after the predecessor is
+// known gone. A refused termination must instead keep its live binding.
+func TestRestartKimiFailurePreservesPredecessorVerdict(t *testing.T) {
 	skipIfNoTmuxBinary(t)
-
-	const oldName = "agentdeck_restartbinding_kimi_seed"
-	_, inst := restartPersistFixture(t, "_test_restart_binding_kimi_seed", oldName)
-	inst.Tool = "kimi"
-	realTmux := seedRealTmuxSession(t, oldName)
-	killSessionsCreatedDuring(t, realTmux)
-
-	generationPath := filepath.Join(GetHooksDir(), inst.ID+".generation.json")
-	shimDir := t.TempDir()
-	script := "#!/bin/sh\ncase \" $* \" in\n" +
-		`  *" kill-session "*) rm -f ` + generationPath + `; mkdir ` + generationPath + `; kill -9 $$ ;;` + "\n" +
-		"esac\nexec " + realTmux + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(shimDir, "tmux"), []byte(script), 0o755); err != nil {
-		t.Fatalf("write tmux shim: %v", err)
-	}
-	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	err := inst.Restart()
-	if err == nil || !strings.Contains(err.Error(), "seed kimi restart baseline") {
-		t.Fatalf("Restart() error = %v, want the waiting-baseline seed failure", err)
-	}
-	if !realTmuxHasSession(realTmux, oldName) {
-		t.Fatalf("fixture: old session %q is gone; this test needs it alive", oldName)
-	}
-	live := inst.GetTmuxSession()
-	if live == nil || live.Name != oldName {
-		name := "<nil>"
-		if live != nil {
-			name = live.Name
+	for _, owned := range []bool{false, true} {
+		name := "unowned"
+		if owned {
+			name = "owned"
 		}
-		t.Fatalf("binding after failed Kimi seed = %q, want the still-live %q", name, oldName)
+		t.Run(name, func(t *testing.T) {
+			oldName := "agentdeck_restartbinding_kimi_seed_" + name
+			_, inst := restartPersistFixture(t, "_test_restart_binding_kimi_seed_"+name, oldName)
+			inst.Tool = "kimi"
+			realTmux := seedRealTmuxSession(t, oldName)
+			killSessionsCreatedDuring(t, realTmux)
+			previous := inst.GetTmuxSession()
+			if !owned {
+				if err := inst.Restart(); !errors.Is(err, ErrRuntimeOwnershipUnproven) {
+					t.Fatalf("Restart() = %v, want ownership refusal", err)
+				}
+				if !realTmuxHasSession(realTmux, oldName) || inst.GetTmuxSession() != previous {
+					t.Fatal("refusal lost the live predecessor or its binding")
+				}
+				return
+			}
+
+			if err := stampRuntimeCandidate(previous, inst.CaptureRuntimeSelection().State, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			// Let the initial seed and the real conditional kill succeed. Make
+			// only the later seed's atomic rename fail.
+			kill := terminateCapturedRuntimeFn
+			t.Cleanup(func() { terminateCapturedRuntimeFn = kill })
+			terminateCapturedRuntimeFn = func(c tmux.RuntimeGenerationCandidate, wait bool) error {
+				if err := kill(c, wait); err != nil {
+					return err
+				}
+				path := filepath.Join(GetHooksDir(), inst.ID+".generation.json")
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				return os.Mkdir(path, 0o700)
+			}
+			if err := inst.Restart(); err == nil || !strings.Contains(err.Error(), "seed kimi restart baseline") {
+				t.Fatalf("Restart() = %v, want waiting-baseline seed failure", err)
+			}
+			if realTmuxHasSession(realTmux, oldName) {
+				t.Fatal("owned predecessor survived a successful kill")
+			}
+			if live := inst.GetTmuxSession(); live != nil && live.Name == oldName {
+				t.Fatal("seed failure restored a known-dead predecessor")
+			}
+		})
 	}
 }
