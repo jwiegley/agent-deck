@@ -16,8 +16,28 @@ func TestArchiveIfUnchanged(t *testing.T) {
 		want   bool
 	}{
 		{name: "unchanged row is archived", want: true},
+		{name: "status changed and changed back", change: func(t *testing.T, db *StateDB, id string) {
+			for _, status := range []string{"starting", "error"} {
+				if err := db.WriteStatus(id, status, "claude"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{name: "same ID reinserted", change: func(t *testing.T, db *StateDB, id string) {
+			row, err := db.LoadInstanceByID(id)
+			if err != nil || row == nil {
+				t.Fatalf("load: %v", err)
+			}
+			if err := db.DeleteInstance(id); err != nil {
+				t.Fatal(err)
+			}
+			row.Incarnation = ""
+			if err := db.SaveInstance(row); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "restarted (status changed)", change: func(t *testing.T, db *StateDB, id string) {
-			if err := db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: id, Status: "starting"}}); err != nil {
+			if err := db.WriteStatus(id, "starting", "claude"); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -27,12 +47,7 @@ func TestArchiveIfUnchanged(t *testing.T) {
 			}
 		}},
 		{name: "identity rewritten meanwhile", change: func(t *testing.T, db *StateDB, id string) {
-			row, err := db.LoadInstanceByID(id)
-			if err != nil || row == nil {
-				t.Fatalf("load: %v", err)
-			}
-			row.ToolData = json.RawMessage(`{"claude_session_id":"other"}`)
-			if err := db.SaveInstance(row); err != nil {
+			if err := db.WriteClaudeSessionBinding(id, "other", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -73,6 +88,10 @@ func TestArchiveIfUnchanged(t *testing.T) {
 			after, found, err := db.ReadArchiveGuard(id)
 			if err != nil || !found {
 				t.Fatalf("row lost: found=%v err=%v", found, err)
+			}
+			runtime, exists, err := db.ReadRuntimeState(id)
+			if err != nil || !exists || runtime.Status != after.Status {
+				t.Fatalf("archive left inconsistent runtime: %+v, row %+v, err %v", runtime, after, err)
 			}
 			if tc.want {
 				if after.ArchivedAt != at.Unix() || after.Status != "stopped" {
