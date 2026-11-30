@@ -98,7 +98,7 @@ func TestIssue3098_PiCustomFooterOverdueSurvives(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := startPaneWithContent(t, "issue3098-"+tc.name, tc.content, "pi --no-skills", tc.marker)
-			oldPID, _ := s.getPaneProcessTree()
+			oldPID, _ := s.PanePID()
 			pi3098Overdue(s)
 
 			status, err := s.GetStatus()
@@ -108,7 +108,7 @@ func TestIssue3098_PiCustomFooterOverdueSurvives(t *testing.T) {
 			if status == "error" {
 				t.Fatalf("overdue pi pane showing its composer box was expired into the timeout hold")
 			}
-			newPID, _ := s.getPaneProcessTree()
+			newPID, _ := s.PanePID()
 			if oldPID == 0 || newPID != oldPID {
 				t.Fatalf("pi pane replaced: pid %d -> %d", oldPID, newPID)
 			}

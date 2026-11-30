@@ -102,11 +102,13 @@ func TestQueryOpenCodeSession_V2BoundLookupKeepsRebindDuringLookup(t *testing.T)
 			setFakeOpenCodePath(t, script, true)
 			configureFakeOpenCode(t)
 
-			inst := &Instance{Tool: "opencode", ProjectPath: projectPath, OpenCodeSessionID: "ses_OLD"}
+			inst := &Instance{ID: "opencode-rebind", Tool: "opencode", ProjectPath: projectPath, OpenCodeSessionID: "ses_OLD"}
 			done := make(chan struct{})
 			go func() { defer close(done); lookup(inst) }()
 			waitForFileContent(t, filepath.Join(gate, "started"), 10*time.Second)
-			inst.setOpenCodeSession("ses_NEW")
+			if !inst.publishOpenCodeSessionCandidate(inst.CaptureRuntimeBindingObservation("opencode"), "ses_NEW", time.Now()) {
+				t.Error("concurrent rebind failed")
+			}
 			if err := os.WriteFile(filepath.Join(gate, "release"), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -151,9 +153,14 @@ func TestInstanceToRow_ReadsOpenCodeSessionDirUnderLock(t *testing.T) {
 func TestBuildOpenCodeV2Command_ReadsBindingUnderLock(t *testing.T) {
 	pinOpenCodeMajorVersion(t, 2, true)
 	isolateOpenCodeConfig(t, "opencode")
-	inst := &Instance{Tool: "opencode", ProjectPath: t.TempDir(), OpenCodeSessionID: "ses_OLD"}
+	inst := &Instance{ID: "opencode-snapshot", Tool: "opencode", ProjectPath: t.TempDir(), OpenCodeSessionID: "ses_OLD"}
 	done := make(chan struct{})
-	go func() { defer close(done); inst.setOpenCodeSession("ses_NEW") }()
+	go func() {
+		defer close(done)
+		if !inst.publishOpenCodeSessionCandidate(inst.CaptureRuntimeBindingObservation("opencode"), "ses_NEW", time.Now()) {
+			t.Error("concurrent rebind failed")
+		}
+	}()
 	time.Sleep(100 * time.Millisecond)
 	got := inst.buildOpenCodeV2Command("opencode")
 	<-done

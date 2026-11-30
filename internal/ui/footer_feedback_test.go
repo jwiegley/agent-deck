@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -145,7 +146,19 @@ func TestSuccessMessagesAreNotWarnings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := footerFeedbackHome(t, "a1")
-			model, _ := h.Update(tc.msg(h))
+			msg := tc.msg(h)
+			if tc.name == "archived" || tc.name == "unarchived" {
+				inst := h.instances[0]
+				if _, err := h.storage.InsertSessionIfAbsent(inst); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "archived" {
+					msg = sessionArchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation(), runtime: inst.RuntimeState(), archivedAt: time.Now()}
+				} else {
+					msg = sessionUnarchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation()}
+				}
+			}
+			model, _ := h.Update(msg)
 			h = model.(*Home)
 			if h.err == nil || !strings.Contains(h.err.Error(), tc.want) {
 				t.Fatalf("footer = %v, want %q", h.err, tc.want)

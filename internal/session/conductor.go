@@ -3050,10 +3050,8 @@ func installBridgeDaemonLaunchd() (string, error) {
 	if err := os.MkdirAll(filepath.Join(homeDir, "Library", "LaunchAgents"), 0o755); err != nil {
 		return "", fmt.Errorf("failed to create LaunchAgents dir: %w", err)
 	}
-	if err := requireOwnedServiceFile(LaunchdPlistName, plistPath); err != nil {
-		return plistPath, err
-	}
-	// launchd opens StandardOutPath itself. Secure the log before loading the owned agent.
+	// launchd opens StandardOutPath itself; make sure an existing log an
+	// older version left 0644 is private before the daemon writes to it.
 	if err := prepareBridgeLog(); err != nil {
 		return "", err
 	}

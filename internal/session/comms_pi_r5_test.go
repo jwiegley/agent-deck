@@ -138,7 +138,7 @@ func TestPiRestart_PersistsTheSocketDecisionBothWays(t *testing.T) {
 				t.Fatal(err)
 			}
 			// What the launch before the restart recorded.
-			if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, inst.tmuxSession.TmuxName(), "pi", tc.was); err != nil {
+			if _, err := storage.GetDB().WriteLaunchDecision(inst.RuntimeState(), inst.PersistenceIncarnation(), "pi", tc.was); err != nil {
 				t.Fatal(err)
 			}
 			if got := storedPiSocketExported(t, storage, inst.ID); got != tc.was {
@@ -257,7 +257,7 @@ func piStartFixture(t *testing.T, version string, was bool) (*Storage, *Instance
 		t.Fatal(err)
 	}
 	// What an earlier launch of this pi recorded.
-	if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, inst.tmuxSession.TmuxName(), "pi", was); err != nil {
+	if _, err := storage.GetDB().WriteLaunchDecision(inst.RuntimeState(), inst.PersistenceIncarnation(), "pi", was); err != nil {
 		t.Fatal(err)
 	}
 	if got := storedPiSocketExported(t, storage, inst.ID); got != was {
@@ -402,18 +402,14 @@ func killTmuxSessionsNamed(t *testing.T, part string) {
 }
 
 // A failure before the pane spawned launched nothing: storage keeps what it had.
-// The tmux start fails here because there is no tmux binary; the launch
-// had already decided to drop the socket (pi 1.1.0) in memory.
+// The real tmux client rejects a missing working directory after Pi's launch
+// command has selected the socket decision.
 func TestPiStart_APreSpawnFailureLeavesStorageUnchanged(t *testing.T) {
 	storage, inst := piStartFixture(t, "1.1.0", true)
-	// With only the fake pi on PATH there is no tmux to spawn the pane with.
-	pi, err := exec.LookPath("pi")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", filepath.Dir(pi))
+	missing := filepath.Join(t.TempDir(), "missing")
+	inst.ProjectPath, inst.tmuxSession.WorkDir = missing, missing
 	if err := inst.Start(); err == nil {
-		t.Fatal("test setup: the start succeeded without a tmux binary")
+		t.Fatal("test setup: the start succeeded with a missing working directory")
 	}
 	t.Cleanup(func() {
 		if sess := inst.GetTmuxSession(); sess != nil {
@@ -432,40 +428,17 @@ func TestPiStart_APreSpawnFailureLeavesStorageUnchanged(t *testing.T) {
 // waited for the lock) returns nil without launching, and must not write its own
 // stale view of the flag over the winner's.
 func TestPiStart_ALostSpawnRaceDoesNotOverwriteTheWinnersFlag(t *testing.T) {
-	storage, inst := piStartFixture(t, "1.3.0", false) // this instance's view: false
-	release, err := acquireInstanceSpawnLock(inst.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := inst.tmuxSession.TmuxName()
-	done := make(chan error, 1)
-	go func() { done <- inst.Start() }() // waits for the lock behind us
-	time.Sleep(300 * time.Millisecond)
-	// The winner spawns and records that its launch exported the socket.
-	recordInstanceSpawn(inst.ID)
-	if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, name, "pi", true); err != nil {
-		t.Fatal(err)
-	}
-	release()
-	if err := <-done; err != nil {
-		t.Fatalf("the loser of the race returned %v, want nil", err)
-	}
-	if got := storedPiSocketExported(t, storage, inst.ID); !got {
-		t.Error("the loser overwrote the winner's PiSocketExported = true with its stale false")
-	}
+	assertPiStartAdoptsPublishedWinner(t, false)
 }
 
 // StartWithMessage mirrors Start: a failure before the pane spawned launched
 // nothing, so storage keeps what it had.
 func TestPiStartWithMessage_APreSpawnFailureLeavesStorageUnchanged(t *testing.T) {
 	storage, inst := piStartFixture(t, "1.1.0", true)
-	pi, err := exec.LookPath("pi")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", filepath.Dir(pi)) // no tmux to spawn the pane with
+	missing := filepath.Join(t.TempDir(), "missing")
+	inst.ProjectPath, inst.tmuxSession.WorkDir = missing, missing
 	if err := inst.StartWithMessage("get started"); err == nil {
-		t.Fatal("test setup: the start succeeded without a tmux binary")
+		t.Fatal("test setup: the start succeeded with a missing working directory")
 	}
 	if inst.PiSocketExported {
 		t.Fatal("test setup: the failed launch never reached the decision, so the test proves nothing")
@@ -478,25 +451,79 @@ func TestPiStartWithMessage_APreSpawnFailureLeavesStorageUnchanged(t *testing.T)
 // A StartWithMessage that loses the spawn race returns nil without launching and
 // must not write its stale view of the flag over the winner's.
 func TestPiStartWithMessage_ALostSpawnRaceDoesNotOverwriteTheWinnersFlag(t *testing.T) {
-	storage, inst := piStartFixture(t, "1.3.0", false) // this instance's view: false
-	release, err := acquireInstanceSpawnLock(inst.ID)
+	assertPiStartAdoptsPublishedWinner(t, true)
+}
+
+func assertPiStartAdoptsPublishedWinner(t *testing.T, withMessage bool) {
+	t.Helper()
+	storage, loser := piStartFixture(t, "1.3.0", false)
+	observed, releaseLoser := make(chan struct{}), make(chan struct{})
+	oldObserved := runtimeTransitionObservedFn
+	t.Cleanup(func() { runtimeTransitionObservedFn = oldObserved })
+	runtimeTransitionObservedFn = func() {
+		close(observed)
+		<-releaseLoser
+	}
+	done := make(chan error, 1)
+	go func() {
+		if withMessage {
+			done <- loser.StartWithMessage("get started")
+		} else {
+			done <- loser.Start()
+		}
+	}()
+	released, joined := false, false
+	defer func() {
+		if !released {
+			close(releaseLoser)
+		}
+		if !joined {
+			<-done
+		}
+	}()
+	select {
+	case <-observed:
+	case err := <-done:
+		joined = true
+		t.Fatalf("loser returned before observing its predecessor: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("loser did not reach the runtime observation boundary")
+	}
+	runtimeTransitionObservedFn = oldObserved
+	winner := mustLoad(t, storage)[0]
+	if err := winner.Start(); err != nil {
+		t.Fatalf("publish winner: %v", err)
+	}
+	t.Cleanup(func() { _ = winner.KillAndWait() })
+	state := winner.RuntimeState()
+	pid, err := winner.GetTmuxSession().PanePID()
+	if err != nil || pid == 0 {
+		t.Fatalf("winner pane: pid=%d err=%v", pid, err)
+	}
+	before, err := storage.GetDB().LoadInstanceByID(winner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := inst.tmuxSession.TmuxName()
-	done := make(chan error, 1)
-	go func() { done <- inst.StartWithMessage("get started") }() // waits for the lock behind us
-	time.Sleep(300 * time.Millisecond)
-	recordInstanceSpawn(inst.ID)
-	if _, err := storage.GetDB().WriteLaunchDecision(inst.ID, name, "pi", true); err != nil {
+	close(releaseLoser)
+	released = true
+	err = <-done
+	joined = true
+	if err != nil {
+		t.Fatalf("loser failed to adopt the winner: %v", err)
+	}
+	after, err := storage.GetDB().LoadInstanceByID(winner.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	release()
-	if err := <-done; err != nil {
-		t.Fatalf("the loser of the race returned %v, want nil", err)
+	afterPID, err := winner.GetTmuxSession().PanePID()
+	if err != nil || afterPID != pid || !samePhysicalRuntime(loser.RuntimeState(), state) {
+		t.Fatalf("loser mutated the physical winner: pid=%d/%d runtime=%+v err=%v", pid, afterPID, loser.RuntimeState(), err)
 	}
-	if got := storedPiSocketExported(t, storage, inst.ID); !got {
-		t.Error("the loser overwrote the winner's PiSocketExported = true with its stale false")
+	if loser.LaunchedTool != winner.LaunchedTool || loser.PiSocketExported != winner.PiSocketExported {
+		t.Fatalf("loser lost the winner's launch observation: got %q/%v, want %q/%v", loser.LaunchedTool, loser.PiSocketExported, winner.LaunchedTool, winner.PiSocketExported)
+	}
+	if string(before.ToolData) != string(after.ToolData) || !storedPiSocketExported(t, storage, winner.ID) {
+		t.Fatal("loser rewrote the winner's launch record")
 	}
 }
 

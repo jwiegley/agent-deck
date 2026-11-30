@@ -51,6 +51,7 @@ func TestCompleteFork_SandboxedPiForkNeverExportsTheSocket(t *testing.T) {
 	fork := func(toggles forkToggles) *session.Instance {
 		t.Helper()
 		deps := defaultForkInstanceDeps()
+		deps.startRuntime = nil
 		deps.startInstance = func(*session.Instance) error { return nil } // no tmux
 		inst, err := completeFork(source, "child", "pi-group", toggles, nil, "", "", false, deps)
 		if err != nil {

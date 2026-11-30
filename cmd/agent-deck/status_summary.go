@@ -6,9 +6,11 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
-// summaryBucket is session.SummaryBucket, the bucket rule every status
-// summary shares.
+// summaryBucket preserves a separate queued bucket for CLI summaries.
 func summaryBucket(status session.Status) session.Status {
+	if status == session.StatusQueued {
+		return status
+	}
 	return session.SummaryBucket(status)
 }
 

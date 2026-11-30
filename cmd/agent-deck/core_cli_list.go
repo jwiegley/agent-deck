@@ -352,8 +352,8 @@ func renderGroupTable(listed core.GroupListOut) string {
 			if g.Status.Waiting > 0 {
 				parts = append(parts, fmt.Sprintf("◐ %d", g.Status.Waiting))
 			}
-			if g.Status.Idle > 0 {
-				parts = append(parts, fmt.Sprintf("○ %d", g.Status.Idle))
+			if g.Status.Idle+g.Status.Queued > 0 {
+				parts = append(parts, fmt.Sprintf("○ %d", g.Status.Idle+g.Status.Queued))
 			}
 			if g.Status.Stopped > 0 {
 				parts = append(parts, fmt.Sprintf("■ %d", g.Status.Stopped))

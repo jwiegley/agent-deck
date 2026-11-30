@@ -1115,50 +1115,6 @@ func (h *Home) triggerStatusUpdate() {
 	}
 }
 
-// persistPolledStatuses writes the status of every session this process
-// polls to the shared row, skipping unchanged ones, and returns the set of
-// current instance IDs. A write that loses to a status another process
-// committed (a CLI `session stop`, #2669) adopts the committed status.
-func (h *Home) persistPolledStatuses(db *statedb.StateDB, instances []*session.Instance) map[string]struct{} {
-	currentIDs := make(map[string]struct{}, len(instances))
-	adoptedCommitted := false
-	for _, inst := range instances {
-		currentIDs[inst.ID] = struct{}{}
-		if !h.isPolledByMe(inst.ID) {
-			continue
-		}
-		status := string(inst.GetStatusThreadSafe())
-		prev, ok := h.lastPersistedStatus[inst.ID]
-		if ok && prev == status {
-			continue
-		}
-		if !ok {
-			_ = db.WriteStatus(inst.ID, status, inst.Tool)
-			h.lastPersistedStatus[inst.ID] = status
-			continue
-		}
-		// Conditional on the row still holding what this Home last wrote
-		// (#2669): a CLI `session stop` commits "stopped" while this
-		// process still holds the pre-stop status in memory, and the
-		// sweep then classifies the vanished pane as "error". Last writer
-		// wins would turn the deliberate stop into an error.
-		committed, applied := writeStatusIfCurrent(db, inst.ID, prev, status, inst.Tool)
-		if !applied && committed != "" {
-			inst.SetStatusThreadSafe(session.Status(committed))
-			status = committed
-			adoptedCommitted = true
-		}
-		h.lastPersistedStatus[inst.ID] = status
-	}
-	h.recordPolledSubstates(db, instances)
-	if adoptedCommitted {
-		h.cachedStatusCounts.valid.Store(false)
-		h.publishWebSessionStates(instances)
-		h.refreshSessionRenderSnapshot(instances)
-	}
-	return currentIDs
-}
-
 // recordPolledSubstates persists the cached substate of every session this
 // process polls (#3220), so `list --cached --json` reads the last substate
 // without capturing a pane. CachedSubstate is the classification this pass

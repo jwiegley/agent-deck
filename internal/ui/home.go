@@ -3360,8 +3360,8 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Track as launching for animation (only a restarted session launches)
 		if msg.restarted {
-			
-		h.launchingSessions[canonical.ID] = time.Now()
+
+			h.launchingSessions[canonical.ID] = time.Now()
 		}
 
 		// Expand the group so the restored session is visible

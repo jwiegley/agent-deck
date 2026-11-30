@@ -126,31 +126,6 @@ func (i *Instance) shellForegroundRunning(pass *StatusUpdatePass) bool {
 	return true
 }
 
-// neverStarted reports whether this session was added but never started, so an
-// absent tmux session is expected rather than a fault. Two conditions must both
-// hold (caller holds i.mu):
-//
-//  1. The instance was added in THIS process (addedThisProcess), not reloaded
-//     from storage. A reloaded session whose tmux later dies is a genuine error
-//     (instance_cli_parity_test.go TestUpdateStatus_CLIvsTUIParity_Error builds
-//     a reloaded struct literal, so addedThisProcess is false there).
-//  2. Start() was never called (lastStartTime is zero). A started-then-killed
-//     session has a non-zero lastStartTime and must surface as error
-//     (lifecycle_regression_test.go phase5).
-//  3. The status is still the pristine post-add state (idle or starting).
-//
-// A session reloaded from storage (every CLI call, the web server, the TUI
-// after a restart) qualifies through storedNeverStarted instead of (1).
-func (i *Instance) neverStarted() bool {
-	if !i.lastStartTime.IsZero() {
-		return false
-	}
-	if i.addedThisProcess {
-		return i.Status == StatusIdle || i.Status == StatusStarting
-	}
-	return i.storedNeverStarted()
-}
-
 // storedNeverStarted reports whether a session reloaded from storage carries
 // no durable trace of ever having run (caller holds i.mu). Without it, a
 // session added by one process and read by another (`add` then `list`, the

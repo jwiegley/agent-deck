@@ -545,23 +545,18 @@ type Instance struct {
 	// `--no-identity` on `agent-deck add` / `agent-deck launch`.
 	IdentityInjectionDisabled bool `json:"identity_injection_disabled,omitempty"`
 
-	// PiSocketExported records that the last launch of this pi exported
-	// a socket path in AGENTDECK_PI_SOCKET: a v5 or later extension serves the socket, so the daemon never
-	// types a doorbell into it (a connect failure is a rebind or reload window,
-	// not an absent pi). Persisted in the tool_data extras zone with the tmux
-	// session it was recorded for (pi_socket_persist.go), and read back only
-	// while the row still names that session; a pi with no record is treated as
-	// launched without it.
+	// PiSocketExported records that the physical launch exported
+	// AGENTDECK_PI_SOCKET: the daemon must not type into that Pi during a
+	// socket outage. The persisted decision is bound to the insertion
+	// incarnation and complete runtime identity, not just a reusable tmux name.
 	PiSocketExported bool `json:"pi_socket_exported,omitempty"`
 
 	// LaunchedTool is the tool the last launch of this session ran: what its
 	// pane runs now. A tool edit changes Tool at once but takes effect only at
 	// the next restart, so the comms ledger reads the parent's harness from
-	// here (commsParentTool). Written by the launch's targeted write (start and
-	// every restart), and by a full save only for a launch that found no row to
-	// write to (launchUnrecorded), so a stale save cannot revert it; empty for a
-	// session no launch of this version recorded, or whose recorded launch was
-	// for another tmux session (see PiSocketExported).
+	// here (commsParentTool). Published atomically with the runtime, or by the
+	// first save of an unsaved launch. Empty means no matching runtime-bound
+	// launch record exists; metadata saves must not invent a launch.
 	LaunchedTool string `json:"launched_tool,omitempty"`
 
 	// ContextLevel is the per-session override of the harness context-level
@@ -792,12 +787,12 @@ type Instance struct {
 	restartTmuxRecordMu     sync.Mutex
 	restartTmuxRecordErr    error
 	restartTmuxRecordStamps statedb.WriteStamps
-	launchRecordStamps      statedb.WriteStamps // the last launch write's, for LaunchRecordStamps
 	hookFingerprint         HookStatusFingerprint // Exact hook file contents last received
 	// validatedHookBindings suppresses repeated publication of the same cached
 	// hook file. Entries are versioned with the authoritative runtime binding,
 	// so a new hook event or binding transition still takes the durable CAS path.
 	validatedHookBindings map[string]validatedHookRuntimeBinding
+	launchRecordStamps    statedb.WriteStamps // the last launch write's, for LaunchRecordStamps
 
 	// SSE-based status detection for OpenCode (set by OpenCodeSSEWatcher,
 	// issue #1614). Not persisted; rebuilt from the live event stream.
@@ -2137,7 +2132,6 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		i.recordTmuxStartFailure(command, err)
 		return fmt.Errorf("failed to start tmux session: %w", err)
 	}
-	i.persistLaunchDecision() // the pane spawned: the launch decision is now a fact
 
 	// gen AND the wake channel are both produced here, in the caller, so no
 	// bump can slip into the gap before the watcher subscribes (see
@@ -2257,7 +2251,7 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 	captureRuntimeResult(result, candidate)
 	if err != nil {
 		return &RestartPartialSuccessError{
-			InstanceID: i.ID, Operation: "start", Runtime: candidate, BindingPlan: plan,
+			InstanceID: i.ID, Operation: "start", Runtime: candidate, BindingPlan: plan, LaunchDecision: transition.launchDecision,
 			NeedsReconciliation: !committed, Err: err,
 		}
 	}
@@ -2595,7 +2589,6 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 		i.recordTmuxStartFailure(diagnosticCommand, err)
 		return fmt.Errorf("failed to start tmux session: %w", err)
 	}
-	i.persistLaunchDecision() // before any message wait (sister path to Start())
 
 	// One generation for this spawn, shared by the ownership claim and the
 	// fast-death watcher (sister path to Start()).
@@ -2688,7 +2681,7 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	captureRuntimeResult(result, candidate)
 	if err != nil {
 		return &RestartPartialSuccessError{
-			InstanceID: i.ID, Operation: "start", Runtime: candidate, BindingPlan: plan,
+			InstanceID: i.ID, Operation: "start", Runtime: candidate, BindingPlan: plan, LaunchDecision: transition.launchDecision,
 			NeedsReconciliation: !committed,
 			MessageUndelivered:  message != "" && !promptEmbeddedInCommand,
 			Err:                 err,
@@ -2739,22 +2732,6 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 	return nil
 }
 
-// holdStartingInGraceLocked is the start grace's verdict for a session whose
-// tmux does not exist yet: starting, unless the row already holds a verdict
-// the grace must not erase. Running, idle and stopped are kept as before. An
-// error is kept too: within the grace it is a start that already failed
-// (spawn failure, failed queued start, missing project directory), and
-// rewriting it to starting made the next refresh after the grace read the
-// row as never started, so a fresh failure went error, starting, idle.
-// Caller holds i.mu.
-func (i *Instance) holdStartingInGraceLocked() {
-	switch i.Status {
-	case StatusRunning, StatusIdle, StatusStopped, StatusError:
-		return
-	}
-	i.Status = StatusStarting
-}
-
 // updateStatus refreshes i.Status from tmux, hooks and the pane. A session
 // still queued for group capacity keeps StatusQueued until its tmux pane
 // exists; a missing pane is not an error for it (issue #2526).
@@ -2794,7 +2771,7 @@ func (i *Instance) updateStatusWithEvidence(pass *StatusUpdatePass, syncMetadata
 func graceWindowStatus(ctx context.Context, current Status) Status {
 	candidate := current
 	switch current {
-	case StatusRunning, StatusIdle, StatusQueued, StatusStopped:
+	case StatusRunning, StatusIdle, StatusQueued, StatusStopped, StatusError:
 	default:
 		candidate = StatusStarting
 	}
@@ -2861,8 +2838,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	}
 
 	if i.tmuxSession == nil {
-		if i.addedThisProcess && i.lastStartTime.IsZero() &&
-			(candidate == StatusIdle || candidate == StatusStarting) {
+		if i.neverStarted() && (candidate == StatusIdle || candidate == StatusStarting) {
 			// A session that was added but never started has no tmux yet; it is
 			// not an error, just not-yet-running. Keep it idle (✕ → ○).
 			candidate = StatusIdle
@@ -2929,8 +2905,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 		// Queued is operator intent, like stopped: the session waits for group
 		// capacity and was never started, so an absent tmux session is expected
 		// and no death is classified. Only the queue drain's start replaces it.
-		if i.addedThisProcess && i.lastStartTime.IsZero() &&
-			(candidate == StatusIdle || candidate == StatusStarting) {
+		if i.neverStarted() && (candidate == StatusIdle || candidate == StatusStarting) {
 			// Added but never started: no tmux session was ever created, so an
 			// absent tmux is expected — classify as idle, not error (✕ → ○).
 			candidate = StatusIdle
@@ -3519,6 +3494,8 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 		interval = 500 * time.Millisecond
 	case i.Tool == "gemini" && i.GeminiSessionID == "":
 		interval = 500 * time.Millisecond
+	case i.Tool == "antigravity" && i.AntigravitySessionID == "":
+		interval = 500 * time.Millisecond
 	case IsCodexCompatible(i.Tool) && i.CodexSessionID == "":
 		interval = 500 * time.Millisecond
 	}
@@ -3536,6 +3513,9 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 	}
 	if IsCodexCompatible(tool) {
 		i.updateCodexSessionForPass(nil, false, pass)
+	}
+	if tool == "antigravity" {
+		i.UpdateAntigravitySession()
 	}
 	if tool == "opencode" {
 		i.UpdateOpenCodeSession()

@@ -89,6 +89,16 @@ func (i *Instance) classifyAbsentError(sess *tmux.Session) {
 	i.refreshAuthHoldOnDeathLocked()
 }
 
+func (i *Instance) neverStarted() bool {
+	if !i.lastStartTime.IsZero() {
+		return false
+	}
+	if i.addedThisProcess {
+		return i.Status == StatusIdle || i.Status == StatusStarting
+	}
+	return i.storedNeverStarted()
+}
+
 // RefreshLiveStatus gives instances the status `list --json`, `status` and
 // `session show` report: the same candidate filter, hook cold-load and status
 // pass, then the substate read that can settle a status under hook lag
@@ -106,9 +116,4 @@ func RefreshLiveStatus(instances []*Instance) {
 		_ = pass.UpdateStatusOnly(inst)
 		_ = inst.Substate()
 	}
-}
-
-func (i *Instance) neverStarted() bool {
-	return i.addedThisProcess && i.lastStartTime.IsZero() &&
-		(i.Status == StatusIdle || i.Status == StatusStarting)
 }
