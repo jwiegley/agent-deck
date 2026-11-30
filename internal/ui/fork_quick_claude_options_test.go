@@ -20,6 +20,8 @@ import (
 // --dangerously-skip-permissions and --chrome, and the empty options were
 // persisted on the fork record.
 func TestQuickFork_WorktreeForkKeepsConfiguredClaudeOptions(t *testing.T) {
+	// This fork starts from an in-memory Home, not a previous test's storage.
+	detachGlobalStateDB(t)
 	repo := forkDefaultsGitRepo(t)
 	commit := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@example.com",
 		"commit", "-q", "--allow-empty", "-m", "init")
