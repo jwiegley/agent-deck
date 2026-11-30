@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,11 +134,14 @@ func TestRecoveredTmuxSessionUsesLoadedProfile(t *testing.T) {
 	if err != nil || len(loaded) != 1 {
 		t.Fatalf("load recovered session: %v (%d rows)", err, len(loaded))
 	}
-	if err := loaded[0].KillAndWait(); err != nil {
-		t.Fatalf("stop using the row's profile: %v", err)
+	if got := loaded[0].storageProfile; got != "work" {
+		t.Fatalf("loaded profile = %q, want work", got)
 	}
-	if alive, err := sess.ProbeExists(); err != nil || alive {
-		t.Fatalf("stop left the session alive=%v, err=%v", alive, err)
+	if err := loaded[0].KillAndWait(); !errors.Is(err, ErrRuntimeOwnershipUnproven) {
+		t.Fatalf("stop using a matching profile but a different instance ID: %v, want ownership refusal", err)
+	}
+	if alive, err := sess.ProbeExists(); err != nil || !alive {
+		t.Fatalf("refused stop left the session alive=%v, err=%v", alive, err)
 	}
 }
 
