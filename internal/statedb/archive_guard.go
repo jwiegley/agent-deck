@@ -29,18 +29,31 @@ type ArchiveGuard struct {
 	LastAccessed    int64
 	LastSentAt      int64
 	ArchivedAt      int64
+	Incarnation     string
+	Generation      uint64
+	StatusRevision  uint64
 }
 
 // ReadArchiveGuard reads the guarded columns of one row. found is false when
 // the row does not exist.
-func (s *StateDB) ReadArchiveGuard(id string) (guard ArchiveGuard, found bool, err error) {
+func (s *StateDB) ReadArchiveGuard(id string) (ArchiveGuard, bool, error) {
+	return readArchiveGuard(s.db, id)
+}
+
+func readArchiveGuard(q interface{ QueryRow(string, ...any) *sql.Row }, id string) (guard ArchiveGuard, found bool, err error) {
 	guard.ID = id
-	err = s.db.QueryRow(`
-		SELECT tool, tool_data, status, tmux_session, tmux_socket_name, parent_session_id, pin,
-		       created_at, last_accessed, last_sent_at, archived_at
-		  FROM instances WHERE id = ?`, id).Scan(
+	err = q.QueryRow(`
+		SELECT i.tool, i.tool_data, r.status, r.tmux_session, r.tmux_socket_name, i.parent_session_id, i.pin,
+		       i.created_at, i.last_accessed, i.last_sent_at, i.archived_at,
+		       token.incarnation, r.runtime_generation, r.status_revision
+		  FROM instances i
+		  JOIN instance_incarnation token ON token.instance_id = i.id
+		  JOIN instance_runtime_state r ON r.instance_id = i.id
+		 WHERE i.id = ? AND i.status = r.status AND i.tmux_session = r.tmux_session
+		   AND i.tmux_socket_name = r.tmux_socket_name`, id).Scan(
 		&guard.Tool, &guard.ToolData, &guard.Status, &guard.TmuxSession, &guard.TmuxSocketName, &guard.ParentSessionID, &guard.Pin,
-		&guard.CreatedAt, &guard.LastAccessed, &guard.LastSentAt, &guard.ArchivedAt)
+		&guard.CreatedAt, &guard.LastAccessed, &guard.LastSentAt, &guard.ArchivedAt,
+		&guard.Incarnation, &guard.Generation, &guard.StatusRevision)
 	if err == sql.ErrNoRows {
 		return guard, false, nil
 	}
@@ -50,32 +63,35 @@ func (s *StateDB) ReadArchiveGuard(id string) (guard ArchiveGuard, found bool, e
 	return guard, true, nil
 }
 
-// ArchiveIfUnchanged sets archived_at and status on guard.ID in one UPDATE
-// whose WHERE clause is the whole guard. archived reports whether the row was
-// still unchanged and is now archived. An error with archived true means the
-// archive is committed and only the last_modified change signal failed.
-// Nothing else in the row is touched; no row is ever deleted.
+// ArchiveIfUnchanged compares the observation under a SQLite writer reservation.
+// Both the runtime status and its archived projection commit, or neither does.
+// An error with archived true means only the post-commit notification failed.
 func (s *StateDB) ArchiveIfUnchanged(guard ArchiveGuard, at time.Time, status string) (bool, error) {
+	if err := rejectRuntimeDestructionStatus(status); err != nil {
+		return false, err
+	}
 	var archived bool
 	if err := withBusyRetry(func() error {
-		res, err := s.db.Exec(`
-			UPDATE instances SET archived_at = ?, status = ?
-			 WHERE id = ? AND tool = ? AND tool_data = ? AND status = ? AND tmux_session = ? AND tmux_socket_name = ?
-			   AND parent_session_id = ? AND pin = ? AND created_at = ?
-			   AND last_accessed = ? AND last_sent_at = ? AND archived_at = ?`,
-			archivedAtUnix(at), status,
-			guard.ID, guard.Tool, guard.ToolData, guard.Status, guard.TmuxSession, guard.TmuxSocketName,
-			guard.ParentSessionID, guard.Pin, guard.CreatedAt,
-			guard.LastAccessed, guard.LastSentAt, guard.ArchivedAt)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		archived = n == 1
-		return nil
+		return s.withImmediateTransaction(func(tx *immediateTransaction) error {
+			current, found, err := readArchiveGuard(tx, guard.ID)
+			if err != nil || !found || current != guard || current.Status == runtimeDestructionStatus {
+				return err
+			}
+			if err := s.requireRuntimeWriterCompatibility(tx, time.Now()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE instance_runtime_state SET status = ?, status_revision = status_revision + 1 WHERE instance_id = ?`, status, guard.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE instances SET archived_at = ?, status = ? WHERE id = ?`, archivedAtUnix(at), status, guard.ID); err != nil {
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			archived = true
+			return nil
+		})
 	}); err != nil {
 		return false, err
 	}
