@@ -1,13 +1,16 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/testutil"
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
 // "Remotes always green" (status-light matrix 2026-09-18, Finding 1): a codex
@@ -51,7 +54,22 @@ func startCodexPaneInstance(t *testing.T, name, frame string) (*Instance, func()
 		t.Fatalf("tmux start: %v", err)
 	}
 	cleanup := func() { _ = inst.tmuxSession.Kill() }
-	time.Sleep(2 * time.Second)
+	// Exercise a settled session without spending the startup grace period
+	// asleep or taking the first status sample on the fixture's behalf.
+	inst.CreatedAt = time.Now().Add(-time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		pane, err := tmux.ExecContext(ctx, inst.tmuxSession.SocketName, "capture-pane", "-p", "-t", inst.tmuxSession.TmuxName()).Output()
+		if err == nil && strings.Contains(string(pane), strings.TrimSuffix(frame, "\n")) {
+			break
+		}
+		if ctx.Err() != nil {
+			cleanup()
+			t.Fatalf("Codex pane did not render %q: last capture %q, error %v", frame, pane, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	return inst, cleanup
 }
 
