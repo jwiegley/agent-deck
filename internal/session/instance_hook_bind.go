@@ -17,10 +17,15 @@ import (
 //
 // No file scanning fallback - we rely on the consistent capture-resume pattern.
 func (i *Instance) UpdateClaudeSession(excludeIDs map[string]bool) {
+	i.updateClaudeSessionForPass(excludeIDs, nil)
+}
+
+func (i *Instance) updateClaudeSessionForPass(excludeIDs map[string]bool, pass *StatusUpdatePass) {
+	observation := i.CaptureRuntimeBindingObservation("claude")
 	i.mu.RLock()
 	tool := i.Tool
 	i.mu.RUnlock()
-	if !IsClaudeCompatible(tool) {
+	if !pass.IsClaudeCompatible(tool) {
 		return
 	}
 	i.updateClaudeSession(excludeIDs, observation, tool)
@@ -28,10 +33,6 @@ func (i *Instance) UpdateClaudeSession(excludeIDs map[string]bool) {
 
 // updateClaudeSession uses the runtime observation captured before reading tmux.
 func (i *Instance) updateClaudeSession(excludeIDs map[string]bool, observation RuntimeBindingObservation, tool string) {
-	observation := i.CaptureRuntimeBindingObservation("claude")
-	i.mu.RLock()
-	tool := i.Tool
-	i.mu.RUnlock()
 	// Read from tmux environment (set by capture-resume pattern)
 	if sessionID := i.GetSessionIDFromTmux(); sessionID != "" {
 		rejected := false
