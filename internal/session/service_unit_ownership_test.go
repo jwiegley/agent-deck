@@ -36,13 +36,23 @@ func TestInstanceServiceUnitOwnership_NoTmuxSession_YieldsSkipRecord(t *testing.
 // remove path snapshots before teardown must identify both the session
 // (which unit) and the socket (which server's occupancy proves ownership).
 func TestInstanceServiceUnitOwnership_CarriesSessionAndSocket(t *testing.T) {
-	sess := tmux.NewSession("ownership-record", "/tmp")
-	sess.SocketName = "ad-test-1721"
-	inst := &Instance{tmuxSession: sess, TmuxSocketName: sess.SocketName}
+	skipIfNoTmuxBinary(t)
+	sess := tmux.NewSession("ownership-record", t.TempDir())
+	socket := deadRowSocket(t, "ownership", sess.Name)
+	sess.SocketName = socket
+	const profile, id = "work", "ownership-record-id"
+	require.NoError(t, sess.SetEnvironment("AGENTDECK_PROFILE", profile))
+	require.NoError(t, sess.SetEnvironment("AGENTDECK_INSTANCE_ID", id))
+	inst := &Instance{ID: id, storageProfile: profile, tmuxSession: sess, TmuxSocketName: socket}
 
 	own := inst.ServiceUnitOwnership()
 	assert.Equal(t, sess.Name, own.SessionName)
-	assert.Equal(t, "ad-test-1721", own.SocketName)
+	assert.Equal(t, socket, own.SocketName)
+
+	// A recovered row pointing at the same live session from another profile
+	// must not hand teardown an ownership record for that server.
+	inst.storageProfile = "personal"
+	assert.Equal(t, tmux.ServiceUnitOwnership{}, inst.ServiceUnitOwnership())
 }
 
 func TestRuntimeLifecycle_ParentDeleteRetiresServiceOnlyAfterSuccess(t *testing.T) {
