@@ -17,11 +17,15 @@ import (
 //
 // No file scanning fallback - we rely on the consistent capture-resume pattern.
 func (i *Instance) UpdateClaudeSession(excludeIDs map[string]bool) {
+	i.updateClaudeSessionForPass(excludeIDs, nil)
+}
+
+func (i *Instance) updateClaudeSessionForPass(excludeIDs map[string]bool, pass *StatusUpdatePass) {
 	observation := i.CaptureRuntimeBindingObservation("claude")
 	i.mu.RLock()
 	tool := i.Tool
 	i.mu.RUnlock()
-	if !IsClaudeCompatible(tool) {
+	if !pass.IsClaudeCompatible(tool) {
 		return
 	}
 	i.updateClaudeSession(excludeIDs, observation, tool)
