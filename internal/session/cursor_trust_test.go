@@ -470,27 +470,52 @@ func TestCursorTrustContainerScript_UsesPOSIXPath(t *testing.T) {
 }
 
 func TestInstance_Start_CursorSeedsWorkspaceTrust(t *testing.T) {
-	skipIfNoTmuxServer(t)
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-	workspace := filepath.Join(tmpHome, "my.repo")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		t.Fatalf("mkdir workspace: %v", err)
+	skipIfNoTmuxBinary(t)
+	home := installKindHome(t)
+	trusted := filepath.Join(home, "trusted.repo")
+	autoTrust := false
+	cfg := &UserConfig{
+		Tmux: TmuxSettings{SocketName: deadRowSocket(t, "cursor", "fixture")},
+		Security: SecuritySettings{
+			AutoTrustFolders: &autoTrust,
+			TrustedFolders:   []string{trusted},
+		},
 	}
-
-	inst := NewInstanceWithTool("cursor-start-trust", workspace, "cursor")
-	inst.Command = "/bin/true"
-	if err := inst.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
+	if err := SaveUserConfig(cfg); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = inst.Kill() }()
+	ClearUserConfigCache()
 
-	trustPath, _, err := cursorWorkspaceTrustPath(GetCursorConfigDir(), workspace)
-	if err != nil {
-		t.Fatalf("cursorWorkspaceTrustPath: %v", err)
-	}
-	if _, err := os.Stat(trustPath); err != nil {
-		t.Fatalf("trust file missing after Start: %v", err)
+	for _, tc := range []struct {
+		name       string
+		workspace  string
+		wantMarker bool
+	}{
+		{"untrusted", filepath.Join(home, "untrusted.repo"), false},
+		{"explicitly trusted", trusted, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.MkdirAll(tc.workspace, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			inst := NewInstanceWithTool("cursor-start-trust", tc.workspace, "cursor")
+			inst.Command = "sleep 60"
+			if err := inst.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() { _ = inst.Kill() }()
+
+			trustPath, _, err := cursorWorkspaceTrustPath(GetCursorConfigDir(), tc.workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = os.Stat(trustPath)
+			if tc.wantMarker && err != nil {
+				t.Fatalf("trust file missing after Start: %v", err)
+			}
+			if !tc.wantMarker && !os.IsNotExist(err) {
+				t.Fatalf("stat %s: got %v, want not exist for untrusted workspace", trustPath, err)
+			}
+		})
 	}
 }
