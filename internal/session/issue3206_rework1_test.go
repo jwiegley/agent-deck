@@ -223,6 +223,27 @@ func TestIssue3206Rework_SSHCodexSmallFilesNeverDroppedSilently(t *testing.T) {
 	}
 }
 
+func TestIssue3206Rework_SSHCodexNamesOverBudgetPointToPrimer(t *testing.T) {
+	remoteTestEnv(t)
+	inst := sshIdentityInstance("codex", "remote worker")
+	dir := t.TempDir()
+	for n := 0; n < 20; n++ {
+		name := fmt.Sprintf("%02d-%s.md", n, strings.Repeat("n", 200))
+		inst.InstructionsFiles = append(inst.InstructionsFiles, writeInstructions(t, dir, name, "ROLE\n"))
+	}
+	text, statuses := inst.InstructionsFilesReport()
+	require.Contains(t, text, "\n## Session instructions\n")
+	require.Contains(t, text, "20 files not included")
+	require.Contains(t, text, "agent-deck session primer "+inst.ID)
+	require.True(t, budgetRemoteCodex.fits(text, ""))
+	require.Len(t, statuses, len(inst.InstructionsFiles))
+	for k, st := range statuses {
+		require.Equal(t, inst.InstructionsFiles[k], st.Path)
+		require.Equal(t, InstructionsStateNotDelivered, st.State)
+		require.Contains(t, st.Reason, "inline budget")
+	}
+}
+
 // CodeRabbit on #3215 (security, minor): the identity files copy the text
 // of the instruction files, so with instruction files they are owner-only
 // (0600) and never more readable than a private source. Without instruction
