@@ -282,16 +282,16 @@ func instructionsPointer(reason string, remote bool) string {
 	return fmt.Sprintf("(not included: %s; %s)\n", reason, where)
 }
 
-// instructionsSummary stands in for the whole section when not even one
-// pointer line per file fits: one line naming every file that is not
-// included, so none is dropped silently (#3215 review R-3).
-func instructionsSummary(id string, paths []string, reason string, remote bool) string {
-	where := "read the files themselves"
+const instructionsSummaryHeader = "\n## Session instructions\n"
+
+// Prefer naming every omitted file. Both SSH Codex carriers charge for each
+// byte, so keep the explanation short and leave detailed reasons to primer.
+func instructionsSummary(paths []string, remote bool) string {
+	where := ""
 	if remote {
-		where = "they are on the agent-deck host, not where this session runs"
+		where = " on the agent-deck host"
 	}
-	return fmt.Sprintf("\n## Session instructions\n(not included: %d instruction file(s), %s; %s; `agent-deck session primer %s` lists them: %s)\n",
-		len(paths), reason, where, id, strings.Join(paths, ", "))
+	return instructionsSummaryHeader + "Not included (inline budget); files" + where + ":\n" + strings.Join(paths, "\n") + "\n"
 }
 
 // contextBlock renders the block a spawn carries at the given resolved level:
@@ -301,11 +301,9 @@ func instructionsSummary(id string, paths []string, reason string, remote bool) 
 // developer_instructions the codex override is merged with ("" otherwise).
 // Writes nothing.
 //
-// Where the budget is tight it degrades in steps, never silently: files in
-// full where they fit and a pointer line for each other file; else one
-// summary line naming them all; else (the base block, plus a configured
-// developer_instructions, already fill the budget) the base block alone, as
-// without the flag, and every file reported not_delivered with the reason.
+// Where the budget is tight, prefer full files, then per-file pointers,
+// then a list of paths. If even the names are too large, direct the reader
+// to the primer. Fall back to the bare base only if no pointer fits.
 func (i *Instance) contextBlock(level string, budget identityBudget, existing string) (string, []InstructionsFileStatus) {
 	base := i.BuildContextPromptForLevel(level)
 	if i == nil || len(i.InstructionsFiles) == 0 {
@@ -386,12 +384,16 @@ func (i *Instance) contextBlock(level string, budget identityBudget, existing st
 		}
 		paths = append(paths, identityField(statuses[k].Path))
 	}
-	if summary := base + instructionsSummary(identityField(i.ID), paths, reason, remote); budget.fits(summary, existing) {
+	if summary := base + instructionsSummary(paths, remote); budget.fits(summary, existing) {
 		return summary, statuses
 	}
-	// The base block (with a configured developer_instructions) already
-	// fills the budget: leave it exactly as without instruction files, so a
-	// session that started before the flag still starts.
+	// Even the names can exceed the budget. Keep the section discoverable
+	// without truncating names or claiming the remote can open local files.
+	pointer := fmt.Sprintf("%s%d files not included; on the agent-deck host run `agent-deck session primer %s`.\n", instructionsSummaryHeader, len(paths), identityField(i.ID))
+	if budget.fits(base+pointer, existing) {
+		return base + pointer, statuses
+	}
+	// Preserve the launch when even the compact pointer cannot fit.
 	return base, statuses
 }
 
