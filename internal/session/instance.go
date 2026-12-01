@@ -3008,7 +3008,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	// first read, or an older reader may have cached a turn-end from a helper
 	// thread without a rollout. The bound thread's own turn-end is never
 	// foreign (codexHookFromForeignThread).
-	if IsCodexCompatible(i.Tool) && i.hookSessionID != "" &&
+	if pass.IsCodexCompatible(i.Tool) && i.hookSessionID != "" &&
 		(i.shouldRejectCodexSubagentRebind(i.hookSessionID) ||
 			(i.hookSessionID != i.CodexSessionID &&
 				i.shouldRejectCodexUnbackedTurnEnd(i.hookSessionID, i.hookEvent))) {
@@ -3540,11 +3540,11 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 	tool := i.Tool
 	i.mu.Unlock()
 
-	i.UpdateClaudeSession(nil)
+	i.updateClaudeSessionForPass(nil, pass)
 	if tool == "gemini" {
 		i.UpdateGeminiSession(nil)
 	}
-	if IsCodexCompatible(tool) {
+	if pass.IsCodexCompatible(tool) {
 		i.updateCodexSessionForPass(nil, false, pass)
 	}
 	if tool == "opencode" {
