@@ -74,13 +74,15 @@ func TestSubstateRecorder_FailedWriteIsRetried(t *testing.T) {
 	var rec SubstateRecorder
 	now := time.Now()
 	obs := []statedb.SubstateObservation{{ID: "a", Substate: "interactive-menu", At: now}}
-	if _, err := db.DB().Exec(`DROP TABLE session_substates`); err != nil {
+	// Fail one write without damaging the migrated schema.
+	if _, err := db.DB().Exec(`CREATE TRIGGER fail_substate_insert BEFORE INSERT ON session_substates
+		BEGIN SELECT RAISE(ABORT, 'injected substate write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if err := rec.Record(db, obs); err == nil {
-		t.Fatal("Record succeeded without the table")
+		t.Fatal("Record succeeded with insert failure enabled")
 	}
-	if err := db.Migrate(); err != nil {
+	if _, err := db.DB().Exec(`DROP TRIGGER fail_substate_insert`); err != nil {
 		t.Fatal(err)
 	}
 	obs[0].At = now.Add(time.Second)
