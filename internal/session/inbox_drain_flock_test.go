@@ -205,7 +205,9 @@ func TestInboxDrain_ConcurrentProducersLoseNothing(t *testing.T) {
 		default:
 		}
 		events, err := DrainInboxForParent(parent)
-		if err != nil {
+		// A busy drain consumed nothing. While producers are competing for
+		// the flock, let the loop retry under the same deadline.
+		if err != nil && (finished || !errors.Is(err, ErrConfigLockBusy)) {
 			t.Fatalf("drain: %v", err)
 		}
 		for _, ev := range events {
