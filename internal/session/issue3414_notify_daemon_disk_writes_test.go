@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
@@ -38,7 +39,9 @@ func TestIssue3414_NotifyDaemon_SteadyStateDiskWriteRate(t *testing.T) {
 	walPath := dbPath + "-wal"
 
 	origProbe := updateInstanceStatus.Load().(statusProbeFunc)
-	updateInstanceStatus.Store(statusProbeFunc(func(inst *Instance) error { return nil }))
+	updateInstanceStatus.Store(statusProbeFunc(func(_ context.Context, _ *Instance, observed statedb.RuntimeState, _ string) (statedb.RuntimeState, error) {
+		return observed, nil
+	}))
 	t.Cleanup(func() { updateInstanceStatus.Store(origProbe) })
 
 	projDir := filepath.Join(t.TempDir(), "proj-3414")
@@ -219,7 +222,7 @@ func TestIssue3414_Property_DetectedAtInvariantOnUnchangedPoll(t *testing.T) {
 
 		// Prevent process probe from interfering; exercise the tmux-env path directly.
 		inst.lastCodexProbeAt = time.Now()
-		inst.updateCodexSessionForPass(nil, false, &StatusUpdatePass{}, false)
+		inst.updateCodexSessionForPass(nil, false, &StatusUpdatePass{})
 
 		if inst.CodexSessionID != expectedSID {
 			t.Fatalf("step %d CodexSessionID = %q, want %q", step, inst.CodexSessionID, expectedSID)
