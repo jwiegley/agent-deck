@@ -48,7 +48,12 @@ jobs:
       - name: Check generated docs and references
         env:
           AGENTDECK_SKIP_UPDATE_CHECK: "1"
-        run: go run ./tools/docsgen -check $BASELINE_ARGS
+        run: |
+          if [ -n "${BASELINE_ARGS:-}" ]; then
+            go run ./tools/docsgen -check "$BASELINE_ARGS"
+          else
+            go run ./tools/docsgen -check
+          fi
 
   site-build:
     name: Website builds

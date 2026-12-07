@@ -87,6 +87,8 @@ jobs:
             echo '## Fork CI approval report (dry run)'
             echo
             echo 'Nothing is approved here. Approvals run maintainer-side with the maintainer gh login:'
+            # The backticks are literal Markdown, not command substitution.
+            # shellcheck disable=SC2016
             echo '`scripts/maintainer/approve-fork-runs.sh --approve --log <file>` (API only, never runs fork code).'
             echo
             echo '````text'
