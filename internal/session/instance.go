@@ -1002,13 +1002,17 @@ type instancePollingState struct {
 
 	tmuxSession *tmux.Session
 
-	lastOpenCodeScanAt time.Time
-	lastCodexScanAt    time.Time
-	lastCodexProbeAt   time.Time
-	lastPromptModTime  time.Time
-	lastJSONLSize      int64
-	lastJSONLPath      string
-	cachedPrompt       string
+	lastOpenCodeScanAt  time.Time
+	lastCodexScanAt     time.Time
+	lastCodexProbeAt    time.Time
+	lastPromptModTime   time.Time
+	lastJSONLInfo       os.FileInfo
+	lastJSONLScanned    int64
+	lastJSONLMark       []byte
+	lastJSONLPromptLine claudeLineSpan
+	lastJSONLPromptSum  []byte
+	lastJSONLPath       string
+	cachedPrompt        string
 
 	lastErrorCheck           time.Time
 	lastErrorCheckGeneration uint64
@@ -1096,7 +1100,11 @@ func (i *Instance) pollingStateForIdentity(identity instancePollingIdentity) ins
 		lastCodexScanAt:          i.lastCodexScanAt,
 		lastCodexProbeAt:         i.lastCodexProbeAt,
 		lastPromptModTime:        i.lastPromptModTime,
-		lastJSONLSize:            i.lastJSONLSize,
+		lastJSONLInfo:            i.lastJSONLInfo,
+		lastJSONLScanned:         i.lastJSONLScanned,
+		lastJSONLMark:            i.lastJSONLMark,
+		lastJSONLPromptLine:      i.lastJSONLPromptLine,
+		lastJSONLPromptSum:       i.lastJSONLPromptSum,
 		lastJSONLPath:            i.lastJSONLPath,
 		cachedPrompt:             i.cachedPrompt,
 		lastErrorCheck:           i.lastErrorCheck,
@@ -1139,7 +1147,11 @@ func (i *Instance) restorePollingState(state instancePollingState) bool {
 	i.lastCodexScanAt = state.lastCodexScanAt
 	i.lastCodexProbeAt = state.lastCodexProbeAt
 	i.lastPromptModTime = state.lastPromptModTime
-	i.lastJSONLSize = state.lastJSONLSize
+	i.lastJSONLInfo = state.lastJSONLInfo
+	i.lastJSONLScanned = state.lastJSONLScanned
+	i.lastJSONLMark = state.lastJSONLMark
+	i.lastJSONLPromptLine = state.lastJSONLPromptLine
+	i.lastJSONLPromptSum = state.lastJSONLPromptSum
 	i.lastJSONLPath = state.lastJSONLPath
 	i.cachedPrompt = state.cachedPrompt
 	i.lastErrorCheck = state.lastErrorCheck

@@ -741,13 +741,13 @@ func (i *Instance) queryGeminiSessionFromTmux() (string, *bool) {
 }
 
 // syncGeminiSessionFromTmux publishes the tmux observation after the query.
-func (i *Instance) syncGeminiSessionFromTmux() {
+func (i *Instance) syncGeminiSessionFromTmux() string {
 	observation := i.CaptureRuntimeBindingObservation("gemini")
 	i.mu.RLock()
 	isGemini := i.Tool == "gemini"
 	i.mu.RUnlock()
 	if !isGemini {
-		return
+		return ""
 	}
 	sessionID, yolo := i.queryGeminiSessionFromTmux()
 	if sessionID != "" {
@@ -761,7 +761,7 @@ func (i *Instance) syncGeminiSessionFromTmux() {
 		i.GeminiYoloMode = yolo
 		i.mu.Unlock()
 	}
-	return envSessionID
+	return sessionID
 }
 
 func (i *Instance) queryGeminiSessionFromDisk() string {
@@ -778,6 +778,10 @@ func (i *Instance) queryGeminiSessionFromDisk() string {
 // syncGeminiSessionFromDisk scans the filesystem for the most recent session
 // and publishes it through the same CAS authority as live observations.
 func (i *Instance) syncGeminiSessionFromDisk() {
+	i.syncGeminiSessionFromDiskWithEnv("")
+}
+
+func (i *Instance) syncGeminiSessionFromDiskWithEnv(envSessionID string) {
 	observation := i.CaptureRuntimeBindingObservation("gemini")
 	i.mu.RLock()
 	isGemini := i.Tool == "gemini"
@@ -804,7 +808,7 @@ func (i *Instance) syncGeminiSessionFromDisk() {
 	i.mu.RLock()
 	tmuxSession := i.tmuxSession
 	i.mu.RUnlock()
-	if tmuxSession != nil && tmuxSession.Exists() {
+	if sessionID != envSessionID && tmuxSession != nil && tmuxSession.Exists() {
 		_ = tmuxSession.SetEnvironment("GEMINI_SESSION_ID", sessionID)
 	}
 }

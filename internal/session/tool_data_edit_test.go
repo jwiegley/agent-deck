@@ -65,10 +65,7 @@ func toolDataFixtures() []*Instance {
 // encode) per key, in the same order and under the same conditions.
 func chainedExtras(t *testing.T, inst *Instance) json.RawMessage {
 	t.Helper()
-	row, err := instanceToRow(inst)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	// Rebuild from the positional blob only: drop every extras key the
 	// single pass wrote, then replay the chain.
 	base := statedb.MarshalToolData(
