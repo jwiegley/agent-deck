@@ -175,6 +175,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`secrets rm`](#agent-deck-secrets-rm)
   - [`secrets set`](#agent-deck-secrets-set)
 - [`session`](#agent-deck-session)
+  - [`session adopt-runtime`](#agent-deck-session-adopt-runtime)
   - [`session annotate`](#agent-deck-session-annotate)
   - [`session approve`](#agent-deck-session-approve)
   - [`session archive`](#agent-deck-session-archive)
@@ -3887,6 +3888,7 @@ Commands:
   cleanup [--days N]      Purge dead sessions idle N+ days (dry-run unless --yes)
   archive <id|title>      Stop session and hide it from active lists (retained in storage)
   unarchive <id|title>    Restore an archived session (does not restart it)
+  adopt-runtime <id>      Plan or authorize one migrated generation-0 runtime
   restart [id] [--all] [--env KEY=VALUE]  Restart session (Claude: reload MCPs)
   revive [--all|--name]   Rebuild dead control pipes for errored sessions
   fork <id>               Fork Claude, OpenCode, Pi, Codex, Oh My Pi, or Antigravity session with context
@@ -3962,6 +3964,8 @@ Examples:
   agent-deck session recent --json --limit 5           # Same, machine-readable, top 5
   agent-deck session annotate auth-fix --ticket SB-412 --tag auth  # Durable hints for recall
   agent-deck session annotate --self --outcome worked  # An agent annotating its own session
+  agent-deck session adopt-runtime my-project           # Dry-run legacy recovery
+  agent-deck session adopt-runtime my-project --yes     # Stamp the exact planned runtime
 
 Set command fields:
   title              Session title
@@ -3981,6 +3985,24 @@ Set examples:
   agent-deck session set my-project tool-session-id "019f683f-..."
   agent-deck session set my-project tool claude
   agent-deck session set my-project wrapper "nvim +'terminal {command}'"
+```
+
+## agent-deck session adopt-runtime
+
+```text
+Usage: agent-deck session adopt-runtime <id|title> [--yes] [options]
+
+Plan recovery of one live runtime migrated as generation 0.
+The default is read-only; --yes authorizes the exact tmux stamp.
+
+Options:
+  -json
+    	Output as JSON
+  -q	Minimal output (short)
+  -quiet
+    	Minimal output
+  -yes
+    	Stamp the uniquely proved migrated runtime (default is dry-run)
 ```
 
 ## agent-deck session annotate
@@ -4899,7 +4921,7 @@ Fields:
   wait-timeout       Wait timer (claude): after a question with a "(Recommended)" option under the cursor has waited this long, take that option; never permission/trust prompts (Go duration >= 1m, e.g. 5m; off disables; empty uses [sessions] wait_timeout)
   order              0-based position in the group (see `session show --json` .order); clamps to the end
   intended-switch    Mark the CURRENT account+model as switched on purpose (value = reason; 24h); '' clears
-  tmux-socket        tmux -L socket of a STOPPED session ('' = default server); the next start runs there with [tmux.binaries]
+  tmux-socket        tmux -L socket ('' = default server); only the session's current socket is accepted in this build: start a new session with add/launch --tmux-socket
 
 Intended switches:
   `account`/`model` with --intended "<reason>" record the switch as intended until --intended-for
@@ -5307,7 +5329,7 @@ Fields:
   wait-timeout       Wait timer (claude): after a question with a "(Recommended)" option under the cursor has waited this long, take that option; never permission/trust prompts (Go duration >= 1m, e.g. 5m; off disables; empty uses [sessions] wait_timeout)
   order              0-based position in the group (see `session show --json` .order); clamps to the end
   intended-switch    Mark the CURRENT account+model as switched on purpose (value = reason; 24h); '' clears
-  tmux-socket        tmux -L socket of a STOPPED session ('' = default server); the next start runs there with [tmux.binaries]
+  tmux-socket        tmux -L socket ('' = default server); only the session's current socket is accepted in this build: start a new session with add/launch --tmux-socket
 
 Intended switches:
   `account`/`model` with --intended "<reason>" record the switch as intended until --intended-for
