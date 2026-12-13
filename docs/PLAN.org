@@ -1545,6 +1545,37 @@ The last full Docker pre-push run on dd9762bc (v1.16.39 merge, 2026-11-16 23:16 
 ]
 #+end_src
 
+* DONE [#C] Drain concurrent status probes before reporting stop test failures
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-twg
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-13 Sun 09:44]
+:MODIFIED: [2026-12-13 Sun 09:44]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-13 Sun 09:44]
+:CLOSE_REASON: Verify Kill only after closing and joining all update workers, preserving the stop assertion even on error. Five consecutive race-enabled runs passed.
+:SOURCE_REPO: .
+:ORIGINAL_SIZE: 0
+:END:
+
+** Dependencies
+
+#+begin_src json
+[
+  {
+    "issue_id": "agent-deck-twg",
+    "depends_on_id": "agent-deck-8x4",
+    "type": "discovered-from",
+    "created_at": "2026-12-13T17:44:01.216163Z",
+    "created_by": "johnw",
+    "metadata": "{}",
+    "thread_id": ""
+  }
+]
+#+end_src
+
 * TODO [#D] self-check.sh gives each package go test's default 10m; internal/session needs about 11m in its container under load
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17
