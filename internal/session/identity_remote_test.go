@@ -713,6 +713,7 @@ func TestIdentityRemote_SizeCapDegradesInsteadOfBreaking(t *testing.T) {
 func TestBuildIdentityPrompt_SkillNamesAreOneLine(t *testing.T) {
 	identityTestEnv(t)
 	inst := identityTestInstance("claude")
+	inst.ProjectPath = t.TempDir()
 	writeSkills(t, inst.ProjectPath, 2, func(k int) string { return []string{"bad\x00name\rx", "\n"}[k] })
 	got := inst.BuildIdentityPrompt()
 	if strings.ContainsAny(got, "\x00\r") || !strings.Contains(got, "Attached to this session now: bad name x (") {

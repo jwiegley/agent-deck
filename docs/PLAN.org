@@ -1349,6 +1349,37 @@ internal/session/test_discord_typing_best_effort.py::TestDiscordTypingBestEffort
 ]
 #+end_src
 
+* DONE [#C] Isolate identity skill fixture from repeat container suite runs
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-saf
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-13 Sun 09:22]
+:MODIFIED: [2026-12-13 Sun 09:22]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-13 Sun 09:22]
+:CLOSE_REASON: A skill test wrote to the fixed golden project path. Its private project survives two consecutive race-enabled runs with all six goldens unchanged and no shared fixture residue.
+:SOURCE_REPO: .
+:ORIGINAL_SIZE: 0
+:END:
+
+** Dependencies
+
+#+begin_src json
+[
+  {
+    "issue_id": "agent-deck-saf",
+    "depends_on_id": "agent-deck-8x4",
+    "type": "discovered-from",
+    "created_at": "2026-12-13T17:22:52.219122Z",
+    "created_by": "johnw",
+    "metadata": "{}",
+    "thread_id": ""
+  }
+]
+#+end_src
+
 * TODO [#D] TestIssue1873_ChildThatDetachesBeforeAttributionIsNeverClaimed fails intermittently in the self-check container
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17
