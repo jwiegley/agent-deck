@@ -123,8 +123,9 @@ func TestIssue953_KillSurvivesConcurrentUpdateStatus(t *testing.T) {
 		}()
 	}
 
-	// Issue the manual stop while the hammer is running.
-	require.NoError(t, inst.Kill())
+	// Issue the manual stop while the hammer is running. Check the result
+	// only after joining the workers, even when the stop was refused.
+	killErr := inst.Kill()
 
 	// Drain the hammer. After Kill returns, the canonical user-observable
 	// status is captured here. Subsequent UpdateStatus calls SHOULD see
@@ -134,6 +135,7 @@ func TestIssue953_KillSurvivesConcurrentUpdateStatus(t *testing.T) {
 	// StatusStopped.
 	close(stop)
 	wg.Wait()
+	require.NoError(t, killErr)
 
 	t.Logf("UpdateStatus hammer iterations: %d", hammered.Load())
 
