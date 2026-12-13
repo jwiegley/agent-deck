@@ -1405,6 +1405,40 @@ Logs: ~/Products/agent-deck-conductor-setup-fix/logs/final-selfcheck-rerun-1873-
 ]
 #+end_src
 
+* DONE [#B] Keep restart diagnostics and verification consistent across both tmux respawn paths
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-sxf
+:LABELS:   []
+:ISSUE_TYPE: bug
+:CREATED:  [2026-12-13 Sun 09:13]
+:MODIFIED: [2026-12-13 Sun 09:14]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-13 Sun 09:14]
+:CLOSE_REASON: Both respawn paths use shared diagnostic redaction and escalation tracking. Real restart, redaction, identity and concurrency tests passed together with -race in Docker.
+:SOURCE_REPO: agent-deck-upgrade-v1.16.45
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck/.worktrees/agent-deck-upgrade-v1.16.45
+:ORIGINAL_SIZE: 0
+:END:
+
+Exercise a real owned live pane in restart tests. Use the existing diagnostic formatter and join outstanding test escalations before restoring probe state.
+
+** Dependencies
+
+#+begin_src json
+[
+  {
+    "issue_id": "agent-deck-sxf",
+    "depends_on_id": "agent-deck-8x4",
+    "type": "discovered-from",
+    "created_at": "2026-12-13T17:13:55.202010Z",
+    "created_by": "johnw",
+    "metadata": "{}",
+    "thread_id": ""
+  }
+]
+#+end_src
+
 * TODO [#D] Full pre-push run in Docker cannot pass reliably: no rerun policy, internal/session near its 20-minute cap, visual status frames unsettled
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17

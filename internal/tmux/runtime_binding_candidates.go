@@ -91,7 +91,7 @@ var (
 		return pids, err
 	}
 	runtimeGenerationEnsurePIDsDeadFn = EnsureProcessIdentitiesDead
-	// runtimeGenerationEscalationGoFn runs a candidate respawn's post-respawn
+	// runtimeGenerationEscalationGoFn runs both respawn paths' post-respawn
 	// escalation off the caller's path. The escalation outlives the respawn
 	// by its retry delay and reap grace while it reads the process-tree and
 	// process-identity seams, so tests wrap this to wait for it.
@@ -732,6 +732,7 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 		return err
 	}
 	respawnArgs := []string{"respawn-pane", "-k", "-t", candidate.PaneID}
+	fixedArgs := len(respawnArgs)
 	if command != "" {
 		wrapped, wrapErr := wrapRespawnCommand(command)
 		if wrapErr != nil {
@@ -775,6 +776,7 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 	// The process-tree capture above and the probes below stay outside the
 	// lock; the conditional itself never takes session.mu.
 	session.mu.Lock()
+	session.logRespawnMutations(respawnLog, mutations, fixedArgs)
 	if err := executeRuntimeGenerationRespawn(candidate, condition, mutations); err != nil {
 		session.mu.Unlock()
 		return err
@@ -820,7 +822,6 @@ func executeRuntimeGenerationRespawn(candidate RuntimeGenerationCandidate, condi
 		runtimeGenerationMutationCommand(candidate, mutations...),
 		"display-message -p " + mismatchMessage,
 	}
-	respawnLog.Debug("respawn_pane_executing", slog.Any("args", args))
 	out, err := runtimeBindingConditionalKillFn(ctx, candidate.SocketName, args...)
 	if err != nil {
 		if ctx.Err() != nil {

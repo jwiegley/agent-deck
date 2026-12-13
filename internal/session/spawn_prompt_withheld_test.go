@@ -358,6 +358,7 @@ func TestSpawnDiagnostics_RestartRespawnLogWithholdsCommand(t *testing.T) {
 	if err := inst.tmuxSession.Start("sleep 60"); err != nil {
 		t.Fatalf("tmux start: %v", err)
 	}
+	stampLiveRestartFixture(t, inst, "claude", inst.ClaudeSessionID)
 	readLog := captureDebugLog(t)
 	if err := inst.Restart(); err != nil {
 		t.Logf("restart returned %v", err)

@@ -15,6 +15,19 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
+// stampLiveRestartFixture binds a manually started pane to its owner as
+// Start would, so a real restart can revalidate the selected generation.
+func stampLiveRestartFixture(t *testing.T, inst *Instance, kind, id string) {
+	t.Helper()
+	inst.tmuxSession.InstanceID = inst.ID
+	inst.TmuxSocketName = inst.tmuxSession.SocketName
+	inst.Status = StatusWaiting
+	inst.LastStartedAt = time.Now().UTC()
+	if err := stampRuntimeCandidate(inst.tmuxSession, inst.RuntimeState(), kind, id); err != nil {
+		t.Fatalf("stamp live runtime fixture: %v", err)
+	}
+}
+
 // TestOpenCodeRestartLivePanePreservesLaunchOptions exercises the real
 // RestartWithEnv -> tmux respawn path while TestMain's isolated TMUX_TMPDIR
 // keeps the host's sessions untouched. It guards the live-pane branch, which
@@ -76,16 +89,8 @@ sleep 30
 		t.Fatalf("unmarshal instance: %v", err)
 	}
 	revived.tmuxSession = tmux.ReconnectSessionLazy(tmuxName, tmuxName, projectDir, "opencode", "waiting")
-	revived.tmuxSession.InstanceID = revived.ID
-	revived.TmuxSocketName = revived.tmuxSession.SocketName
-	revived.Status = StatusWaiting
-	revived.LastStartedAt = time.Now().UTC()
+	stampLiveRestartFixture(t, revived, "opencode", revived.OpenCodeSessionID)
 	runtime := revived.runtimeStateSnapshot()
-	if err := stampRuntimeCandidate(
-		revived.tmuxSession, runtime, "opencode", revived.OpenCodeSessionID,
-	); err != nil {
-		t.Fatalf("stamp live runtime fixture: %v", err)
-	}
 	candidates, err := revived.inventoryRuntimeCandidates(runtime)
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("inventory stamped live runtime: candidates=%#v err=%v", candidates, err)

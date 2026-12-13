@@ -12,6 +12,7 @@ import (
 // session dies under the very same default-shell. A hostile default-shell
 // (false(1)) makes any default-shell-routed spawn die deterministically.
 func TestRegression_Issue1567_RespawnPaneSurvivesHostileShell(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	socket := hostileShellServer(t)
 
 	// The victim is created through argv tokens, so the hostile shell does not

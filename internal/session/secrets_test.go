@@ -402,7 +402,7 @@ func TestSecretEnv_ToolEnvRefReachesProcessNotCommandLine(t *testing.T) {
 		"PLAIN_VAR":   "plain-value",
 	}}}})
 	secretsSet(t, store, "openai", value)
-	logs := loc4CaptureLogs(t)
+	logs := captureDebugLog(t)
 
 	inst := &Instance{ID: "sec-tool-inst", Title: "sec", Tool: "sectool", ProjectPath: t.TempDir()}
 	prefix := inst.buildEnvSourceCommand()
@@ -428,8 +428,8 @@ func TestSecretEnv_ToolEnvRefReachesProcessNotCommandLine(t *testing.T) {
 	if err != nil || string(out) != value+"|plain-value" {
 		t.Fatalf("env did not reach the process: %q (%v)", out, err)
 	}
-	if strings.Contains(logs.String(), "sk-tool-SECRET") {
-		t.Fatalf("logs carry the secret:\n%s", logs.String())
+	if strings.Contains(logs(), "sk-tool-SECRET") {
+		t.Fatalf("logs carry the secret:\n%s", logs())
 	}
 	// The file is deleted once read: the store is the only copy left.
 	secretsRequireNoCopyOnDisk(t, store, value)
@@ -510,7 +510,7 @@ func TestSecretEnv_RemoteAndSandboxRefuseSecrets(t *testing.T) {
 	}
 	for name, inst := range cases {
 		t.Run(name, func(t *testing.T) {
-			logs := loc4CaptureLogs(t)
+			logs := captureDebugLog(t)
 			prefix := inst.buildEnvSourceCommand()
 			if strings.Contains(prefix, "sk-remote-SECRET") {
 				t.Fatalf("%s session carries the secret inline:\n%s", name, prefix)
@@ -521,8 +521,8 @@ func TestSecretEnv_RemoteAndSandboxRefuseSecrets(t *testing.T) {
 			if !strings.Contains(prefix, "secrets not applied") || !strings.Contains(prefix, "SEC_API_KEY (secret:openai)") {
 				t.Fatalf("no pane warning naming the refused secret:\n%s", prefix)
 			}
-			if strings.Contains(logs.String(), "sk-remote-SECRET") {
-				t.Fatalf("logs carry the secret:\n%s", logs.String())
+			if strings.Contains(logs(), "sk-remote-SECRET") {
+				t.Fatalf("logs carry the secret:\n%s", logs())
 			}
 		})
 	}
@@ -661,8 +661,9 @@ func TestSecretEnv_LiveRestartNoValueInArgvOrLogs(t *testing.T) {
 	inst.ID = "secret-live-instance"
 	inst.OpenCodeSessionID = "ses_SECRET"
 	inst.tmuxSession = tmux.ReconnectSessionLazy(tmuxName, tmuxName, projectDir, "opencode", "waiting")
+	stampLiveRestartFixture(t, inst, "opencode", inst.OpenCodeSessionID)
 
-	logs := loc4CaptureLogs(t)
+	logs := captureDebugLog(t)
 	t.Cleanup(func() { loc4RetireSpawnWatchers(inst) })
 	if err := inst.RestartWithEnv(map[string]string{
 		"SEC_LIVE_TOKEN": "secret:live",
@@ -715,7 +716,7 @@ func TestSecretEnv_LiveRestartNoValueInArgvOrLogs(t *testing.T) {
 	}
 	loc4RetireSpawnWatchers(inst)
 	loc4RequireNoLiveSpawnWatchers(t, inst)
-	if strings.Contains(logs.String(), value) {
-		t.Errorf("logs carry the secret:\n%s", logs.String())
+	if strings.Contains(logs(), value) {
+		t.Errorf("logs carry the secret:\n%s", logs())
 	}
 }

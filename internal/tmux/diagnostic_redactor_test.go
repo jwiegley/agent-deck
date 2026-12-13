@@ -91,6 +91,7 @@ func TestDiagnosticRedactor_RefusedWorkDirLog(t *testing.T) {
 
 // RespawnPane logs the command it hands to tmux and the output tmux returns.
 func TestDiagnosticRedactor_RespawnPaneLogs(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skipf("no tmux binary available: %v", err)
 	}
@@ -118,6 +119,7 @@ func TestDiagnosticRedactor_RespawnPaneLogs(t *testing.T) {
 // hands to tmux: no part of that command reaches the log, whatever the line
 // redactor would leave of it.
 func TestDiagnosticRedactor_RespawnPaneLogsWithheldCommand(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skipf("no tmux binary available: %v", err)
 	}
