@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // Rework round 2 of PR 3487 (sealed review of cc454f93): unattended sends keep
@@ -189,7 +191,9 @@ func TestRework2ReplyTargetWakeRetryProbesIdle(t *testing.T) {
 	t.Cleanup(ClearUserConfigCache)
 	orig := updateInstanceStatus.Load()
 	t.Cleanup(func() { updateInstanceStatus.Store(orig) })
-	updateInstanceStatus.Store(statusProbeFunc(func(*Instance) error { return nil }))
+	updateInstanceStatus.Store(statusProbeFunc(func(_ context.Context, _ *Instance, observed statedb.RuntimeState, _ string) (statedb.RuntimeState, error) {
+		return observed, nil
+	}))
 
 	worker := &Instance{ID: "w", Title: "worker", Tool: "claude", Status: StatusIdle}
 	if isWakeTarget(worker, "") {

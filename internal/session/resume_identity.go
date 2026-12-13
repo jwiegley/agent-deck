@@ -268,7 +268,7 @@ func (i *Instance) markClaudeSessionIDValueVerified(sessionID string) {
 // Since a suspect id is never published to the pane (SyncSessionIDsToTmux)
 // and never spawned, the pane cannot legitimately hold one.
 func (i *Instance) noteClaudeSessionIDFromOwnPane() {
-	i.noteClaudeSessionIDValueFromOwnPane(i.ClaudeSessionID)
+	i.noteClaudeSessionIDValueFromOwnPane(i.claudeSessionIDSnapshot())
 }
 
 // noteClaudeSessionIDValueFromOwnPane is noteClaudeSessionIDFromOwnPane for

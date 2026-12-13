@@ -142,8 +142,9 @@ const DefaultReviveConfirmAfter = 3 * time.Second
 // Defaults: 500ms stagger between revives to avoid thundering herd on Claude
 // cold-start rate limits when many sessions are errored simultaneously.
 func NewReviver() *Reviver {
+	tmuxExists := sweepTmuxExists()
 	r := &Reviver{
-		TmuxExists:     sweepTmuxExists(),
+		TmuxExists:     func(name, socketName string) bool { return tmuxExists(name, socketName) },
 		PipeAlive:      defaultPipeAlive,
 		PipeWanted:     defaultPipeWanted,
 		ReviveAction:   defaultReviveAction,

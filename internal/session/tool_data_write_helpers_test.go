@@ -122,18 +122,6 @@ func WriteOpenCodeSessionDirToToolData(td json.RawMessage, sessionID, dir string
 	return editToolData(td, func(m toolDataFields) bool { return applyOpenCodeSessionDir(m, sessionID, dir) })
 }
 
-// Moved from pi_socket_persist.go: reachable only from tests.
-
-// writeLaunchDecisionToToolData records a launch decision in td for a launch
-// that spawned in tmuxSession. Sibling keys are preserved. The flag is written
-// explicitly at false, so no stale value can ride under the new binding.
-func writeLaunchDecisionToToolData(td json.RawMessage, tmuxSession, tool string, exported bool) json.RawMessage {
-	if tool == "" || tmuxSession == "" {
-		return td
-	}
-	return editToolData(td, func(m toolDataFields) bool { return applyLaunchDecision(m, tmuxSession, tool, exported) })
-}
-
 // Moved from prompt_suggestions.go: reachable only from tests.
 
 // WritePromptSuggestionsToToolData merges the per-session override into the

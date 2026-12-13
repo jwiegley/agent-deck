@@ -294,7 +294,7 @@ func inputPromptID(profile, id, fingerprint string, occurrence uint64) string {
 func (s *Server) loadInputPromptSession(id string) (*session.Instance, string, error) {
 	service, ok := s.menuData.(*SessionDataService)
 	if !ok {
-		service = NewSessionDataService(s.cfg.Profile)
+		service = NewWebSessionDataService(s.cfg.Profile, s.cfg.ReadOnly)
 	}
 	storage, profile, err := service.resolveAndOpenStorage()
 	if err != nil {

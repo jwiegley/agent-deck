@@ -21,8 +21,8 @@ func TestRegression_Issue2669_AttachReturnRefreshKeepsCLIStop(t *testing.T) {
 	inst.Status = session.StatusRunning
 	inst.CreatedAt = now.Add(-time.Hour)
 	if err := db.SaveInstance(&statedb.InstanceRow{
-		ID: "worker", Title: "worker", ProjectPath: "/p", GroupPath: "g",
-		Tool: "shell", Status: "running", TmuxSession: "worker-pane",
+		ID: inst.ID, Incarnation: inst.PersistenceIncarnation(), Title: inst.Title, ProjectPath: inst.ProjectPath, GroupPath: "g",
+		Tool: "shell", Status: "running", TmuxSession: inst.GetTmuxSession().Name,
 		CreatedAt: now, LastAccessed: now,
 	}); err != nil {
 		t.Fatalf("SaveInstance: %v", err)

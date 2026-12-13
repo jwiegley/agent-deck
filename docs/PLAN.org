@@ -395,6 +395,24 @@ Not changed: the transition-notifier template stays as it is, by John's decision
 ]
 #+end_src
 
+* DONE [#C] Integrate Agent Deck v1.16.45 into the signed fork series
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-8x4
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-13 Sun 08:17]
+:MODIFIED: [2026-12-13 Sun 08:29]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-13 Sun 08:29]
+:CLOSE_REASON: Integrated the upstream single-decode loader and bounded tmux probes with fork runtime identity. Focused tests, Go build, vet, lint and docs checks pass. Full-suite verification and publication are separate gates.
+:SOURCE_REPO: agent-deck-upgrade-v1.16.45
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck/.worktrees/agent-deck-upgrade-v1.16.45
+:ORIGINAL_SIZE: 0
+:END:
+
+Reconcile upstream session loading, tmux inventory and bounded process probes with the fork’s generation and process identity checks. Verify the rebased source before publication.
+
 * TODO [#C] conductor/setup.sh overwrites HEARTBEAT_RULES.md unconditionally
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17

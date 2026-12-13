@@ -1,8 +1,9 @@
+//go:build linux
+
 package ui
 
 import (
 	"os"
-	"runtime"
 	"testing"
 	"time"
 
@@ -19,9 +20,6 @@ import (
 // The terminal must end up raw (no ICANON, no ECHO) and an arrow key typed
 // without Enter must arrive as a key.
 func TestRegression_Issue539_TUIInputsPutTerminalInRawMode(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("termios check uses TCGETS")
-	}
 	cases := []struct {
 		name  string
 		input func(t *testing.T, tty *os.File) any

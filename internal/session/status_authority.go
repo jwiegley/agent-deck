@@ -331,6 +331,21 @@ func PersistSpawnFailureStatus(storage *Storage, inst *Instance) error {
 // A probe that forms no verdict (statusProbeEvidence.noVerdict) returns the
 // observed tuple untouched.
 func (i *Instance) UpdateStatusObserved(ctx context.Context, observed statedb.RuntimeState, incarnation string) (statedb.RuntimeState, error) {
+	return i.updateStatusObserved(ctx, observed, incarnation, true)
+}
+
+// PreviewStatus projects a live reading onto a disposable listing snapshot.
+// The same probe and generation checks apply, but a read-only viewer never
+// commits a status revision or initiates metadata discovery.
+func (p *StatusUpdatePass) PreviewStatus(i *Instance) error {
+	selection := i.CaptureRuntimeSelection()
+	ctx, evidence := withStatusProbeEvidence(context.Background())
+	evidence.pass = p
+	_, err := i.updateStatusObserved(ctx, selection.State, selection.Incarnation, false)
+	return err
+}
+
+func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.RuntimeState, incarnation string, persist bool) (statedb.RuntimeState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -407,7 +422,7 @@ func (i *Instance) UpdateStatusObserved(ctx context.Context, observed statedb.Ru
 		return observed, probeErr
 	}
 
-	if db == nil {
+	if db == nil || !persist {
 		if !beginStatusCommit(ctx) {
 			return i.runtimeStateSnapshot(), statusCommitContextError(ctx)
 		}

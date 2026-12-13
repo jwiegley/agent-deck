@@ -63,7 +63,7 @@ var listDefaultServerSessionsFn = listDefaultServerSessions
 // "the default server lives at a path I do not compute" (a TMUX_TMPDIR
 // mismatch, or a socket file unlinked under a live server).
 func listDefaultServerSessions() (map[string]struct{}, error) {
-	return listSessionNamesOnSocket(defaultTmuxSocketName, isNoTmuxServerResult)
+	return defaultListSessionsOnSocket(defaultTmuxSocketName)
 }
 
 // defaultServerHasSession answers from one cached `list-sessions` of the

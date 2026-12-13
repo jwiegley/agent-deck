@@ -585,7 +585,7 @@ func (i *Instance) getLastResponseBestEffort(foreignIDs map[string]struct{}) (*R
 		if sessionID := i.GetSessionIDFromTmux(); sessionID != "" {
 			if publishErr := i.PublishRuntimeBindingObservation(observation, sessionID, time.Now()); publishErr == nil {
 				// #1815: own pane env is a weak vouch, after durable acceptance.
-				i.noteClaudeSessionIDFromOwnPane()
+				i.noteClaudeSessionIDValueFromOwnPane(sessionID)
 				if recovered, recoverErr := i.getClaudeLastResponse(); recoverErr == nil {
 					return recovered, nil
 				}
@@ -640,7 +640,6 @@ func (i *Instance) getLastResponseBestEffort(foreignIDs map[string]struct{}) (*R
 				// launder a scanned id into a "bound from my own tmux env" one on
 				// the next status poll, which is exactly the resume this guard
 				// exists to prevent.
-				// Taint first, as adoptDiscoveredClaudeSessionID does.
 				return recovered, nil
 			}
 		}

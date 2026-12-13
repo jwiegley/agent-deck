@@ -410,13 +410,6 @@ func sessionNamesFromPublishedCache(maxAge time.Duration) (map[string]struct{}, 
 // tmux socket via a single bounded `list-sessions`. A server with no sessions
 // (or no server at all) is an empty set, not an error.
 func defaultListSessionsOnSocket(socketName string) (map[string]struct{}, error) {
-	return listSessionNamesOnSocket(socketName, isNoTmuxServerResult)
-}
-
-// listSessionNamesOnSocket runs the bounded `list-sessions` behind
-// defaultListSessionsOnSocket. empty decides which tmux exits are an
-// authoritative empty set.
-func listSessionNamesOnSocket(socketName string, empty func(error) bool) (map[string]struct{}, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), hasSessionProbeTimeout)
 	defer cancel()
 
@@ -440,7 +433,7 @@ func sessionNamesFromListing(socketName string, l tmuxListing) (map[string]struc
 			return nil, context.DeadlineExceeded
 		}
 		noteNoServer(socketName, err)
-		if empty(err) {
+		if isNoTmuxServerResult(err) {
 			return map[string]struct{}{}, nil
 		}
 		return nil, err
