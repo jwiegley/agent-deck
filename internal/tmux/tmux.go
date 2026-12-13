@@ -1570,6 +1570,27 @@ func (s *Session) diagnostic(text string) string {
 	return logging.SanitizeValue(text)
 }
 
+// logRespawnMutations redacts the command before tmux packs the mutations
+// into a single conditional command string. Caller holds s.mu.
+func (s *Session) logRespawnMutations(logger *slog.Logger, mutations [][]string, fixedArgs int) {
+	// LOC-4: the respawn command carries the session's env prelude; log the
+	// variable names only, never their values.
+	if logger.Enabled(context.Background(), slog.LevelDebug) {
+		redacted := make([][]string, len(mutations))
+		for idx, mutation := range mutations {
+			logged := logging.RedactCommandEnvArgs(mutation)
+			if mutation[0] == "respawn-pane" && s.DiagnosticCommand != "" && len(logged) > fixedArgs {
+				logged = append(logged[:fixedArgs:fixedArgs], s.DiagnosticCommand)
+			}
+			for k := range logged {
+				logged[k] = s.diagnostic(logged[k])
+			}
+			redacted[idx] = logged
+		}
+		logger.Debug("respawn_pane_executing", slog.Any("args", redacted))
+	}
+}
+
 // killAfterPaneCwdFailure tears down a session whose pane provably landed in a
 // dead directory (#1713/#2214) and returns the original cwd error, so Start
 // never reports a session that looked created but never ran the agent. A
@@ -2646,22 +2667,7 @@ func (s *Session) RespawnPane(command string) error {
 	// Serialize the conditional pane replacement and startup-clock publication
 	// with expireStartupHandover so neither can expire a newer process.
 	s.mu.Lock()
-	// LOC-4: the respawn command carries the session's env prelude; log the
-	// variable names only, never their values.
-	if mcpLog.Enabled(context.Background(), slog.LevelDebug) {
-		redacted := make([][]string, len(mutations))
-		for idx, mutation := range mutations {
-			logged := logging.RedactCommandEnvArgs(mutation)
-			if mutation[0] == "respawn-pane" && s.DiagnosticCommand != "" && len(logged) > fixedArgs {
-				logged = append(logged[:fixedArgs:fixedArgs], s.DiagnosticCommand)
-			}
-			for k := range logged {
-				logged[k] = s.diagnostic(logged[k])
-			}
-			redacted[idx] = logged
-		}
-		mcpLog.Debug("respawn_pane_executing", slog.Any("args", redacted))
-	}
+	s.logRespawnMutations(mcpLog, mutations, fixedArgs)
 	if err := mutateStableSessionTarget(target, mutations...); err != nil {
 		s.mu.Unlock()
 		mcpLog.Debug("respawn_pane_error", slog.String("error", s.diagnostic(err.Error())))
@@ -2692,7 +2698,9 @@ func (s *Session) RespawnPane(command string) error {
 	// Verify old processes are dead; escalate to SIGKILL if needed
 	// Run in background so RespawnPane returns quickly
 	identitiesOwned = false
-	go s.escalateAfterRespawnTarget(oldIdentities, newPIDs, newTreeErr, probeNewTree)
+	runtimeGenerationEscalationGoFn(func() {
+		s.escalateAfterRespawnTarget(oldIdentities, newPIDs, newTreeErr, probeNewTree)
+	})
 
 	// A control-mode client is attached to the session rather than the pane
 	// process; reconnecting via a mutable name could attach to a replacement.

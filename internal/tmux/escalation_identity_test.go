@@ -3,6 +3,7 @@ package tmux
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"syscall"
 	"testing"
@@ -25,6 +26,18 @@ func TestEscalationUsesOnlyCapturedLifetime(t *testing.T) {
 		} {
 			t.Run(entry+"/"+tc.name, func(t *testing.T) {
 				const pid = 4242
+				// The raw PID entry point also checks liveness and command
+				// ownership. Keep both probes independent of the host PID table.
+				if entry == "synchronous" {
+					zero := pidSignalZero
+					pidSignalZero = func(int) error { return nil }
+					t.Cleanup(func() { pidSignalZero = zero })
+					dir := t.TempDir()
+					if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\necho sleep\n"), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("PATH", dir)
+				}
 				var got []os.Signal
 				alive, closes := true, 0
 				handle := &processIdentityHandle{

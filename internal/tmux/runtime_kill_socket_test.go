@@ -133,6 +133,7 @@ func TestRuntimeLifecycle_KillAndWaitFailureDoesNotSignalLivePane(t *testing.T) 
 }
 
 func TestRuntimeLifecycle_GenericMutationRejectsSameNameReplacement(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	tests := []struct {
 		name       string
 		invoke     func(*Session) error
@@ -244,6 +245,7 @@ func TestRuntimeLifecycle_GenericMutationRejectsSameNameReplacement(t *testing.T
 // candidate respawn's seam, which stub tests replace (some with a stub that
 // fails the test on any other pane).
 func TestRuntimeLifecycle_RespawnPaneEscalationRetriesThroughItsOwnProbe(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	binDir := t.TempDir()
 	argsLog := filepath.Join(binDir, "args.log")
 	t.Setenv("AGENT_DECK_TMUX_ARGS_LOG", argsLog)

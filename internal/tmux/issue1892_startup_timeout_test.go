@@ -46,6 +46,7 @@ func TestIssue1892_StartupTimeoutRespawnIsBounded(t *testing.T) {
 // for the general restart path. Only respawn-pane stalls: the setup probes
 // remain immediate so the elapsed bound measures the mutation guarded by s.mu.
 func TestIssue1892_RespawnPaneMutationIsBounded(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	binDir := t.TempDir()
 	fakeTmux := filepath.Join(binDir, "tmux")
 	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\ncase \" $* \" in\n  *\" respawn-pane \"*) exec sleep 1 ;;\nesac\nexit 0\n"), 0o755); err != nil {
@@ -93,6 +94,7 @@ func TestIssue1892_RestartedGenerationIgnoresPreservedTimeoutBanner(t *testing.T
 }
 
 func TestIssue1892_RespawnCannotCrossTimeoutGenerationClaim(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	skipIfNoTmuxBinary(t)
 	s := NewSession("issue1892-generation-race", t.TempDir())
 	if err := s.Start("sleep 300"); err != nil {
@@ -125,6 +127,7 @@ func TestIssue1892_RespawnCannotCrossTimeoutGenerationClaim(t *testing.T) {
 }
 
 func TestIssue1892_GetStatusDoesNotReturnTimeoutForReplacementGeneration(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	skipIfNoTmuxBinary(t)
 	s := NewSession("issue1892-timeout-return-race", t.TempDir())
 	if err := s.Start("sleep 300"); err != nil {

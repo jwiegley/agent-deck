@@ -267,6 +267,7 @@ func TestIssue2361_StuckContentStillExpires(t *testing.T) {
 // style, using the afterStartupAliveProbe test hook added alongside
 // startupShowsAgentAlive for exactly this race window.
 func TestIssue2361_AliveProbeCannotCrossGenerationClaim(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	skipIfNoTmuxBinary(t)
 	s := startPaneWithContent(t, "issue2361-generation-race", realisticClaudeDoneContent, "claude", "Cooked for 32s")
 
