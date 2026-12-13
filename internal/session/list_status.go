@@ -153,7 +153,11 @@ func RefreshLiveStatus(instances []*Instance) {
 		if inst == nil {
 			continue
 		}
-		_ = pass.UpdateStatusOnly(inst)
+		if db := inst.restartPersistenceDB(); db != nil && db.ReadOnly() {
+			_ = pass.PreviewStatus(inst)
+		} else {
+			_ = pass.UpdateStatusOnly(inst)
+		}
 		_ = inst.Substate()
 	}
 }

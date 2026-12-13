@@ -84,6 +84,10 @@ func (i *Instance) ApplyObservedLastActivity(t time.Time) bool {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	return i.applyObservedLastActivityLocked(t)
+}
+
+func (i *Instance) applyObservedLastActivityLocked(t time.Time) bool {
 	changed := false
 	if t.After(i.lastActivityAt) {
 		i.lastActivityAt = t

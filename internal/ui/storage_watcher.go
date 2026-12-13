@@ -289,7 +289,7 @@ func (sw *StorageWatcher) Close() error {
 
 // snapshotsStructurallyEqual reports whether a and b have identical groups and
 // identical structural fields for every instance row (in order). Only the
-// explicitly typed runtime observation fields (Status, LastAccessed,
+// explicitly typed runtime observation fields (Status, StatusRevision, LastAccessed,
 // tool_data.last_activity_at, tool_data.hook_lag) are excluded; every identity,
 // lifecycle, membership, config, native-binding, spawn, group, and unknown
 // tool_data field is compared conservatively.
@@ -322,6 +322,10 @@ func instanceRowsStructurallyEqual(a, b *statedb.InstanceRow) bool {
 		return false
 	}
 	if a.ID != b.ID ||
+		a.Incarnation != b.Incarnation ||
+		a.RuntimeGeneration != b.RuntimeGeneration ||
+		!a.LastStartedAt.Equal(b.LastStartedAt) ||
+		!reflect.DeepEqual(a.RuntimeBindings, b.RuntimeBindings) ||
 		a.Title != b.Title ||
 		a.ProjectPath != b.ProjectPath ||
 		a.GroupPath != b.GroupPath ||

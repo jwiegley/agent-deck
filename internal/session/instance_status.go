@@ -1041,6 +1041,16 @@ func ParsePersistedStatus(raw string) (Status, bool) {
 // next unrelated observation write. Reports whether status or tmux
 // acknowledgment changed.
 func (i *Instance) ApplyObservedStatus(next Status, persistedAck bool) bool {
+	return i.applyObservedStatus(next, persistedAck, nil)
+}
+
+// ApplyObservedRowStatus adopts the watcher's revision with its verdict.
+// A local transition or a newer probe can win while the snapshot is queued.
+func (i *Instance) ApplyObservedRowStatus(row *statedb.InstanceRow, persistedAck bool) bool {
+	return i.applyObservedStatus(Status(row.Status), persistedAck, row)
+}
+
+func (i *Instance) applyObservedStatus(next Status, persistedAck bool, row *statedb.InstanceRow) bool {
 	if i == nil {
 		return false
 	}
@@ -1048,6 +1058,14 @@ func (i *Instance) ApplyObservedStatus(next Status, persistedAck bool) bool {
 		return false
 	}
 	i.mu.Lock()
+	if row != nil {
+		if i.ID != row.ID || i.persistenceIncarnation != row.Incarnation ||
+			i.RuntimeGeneration != row.RuntimeGeneration || i.StatusRevision > row.StatusRevision {
+			i.mu.Unlock()
+			return false
+		}
+		i.StatusRevision = row.StatusRevision
+	}
 	prev := i.Status
 	statusChanged := prev != next
 	if statusChanged {

@@ -171,6 +171,7 @@ func TestEnvFilePolicy_RelativeEnvFileNeedsTrustedFolder(t *testing.T) {
 			if tc.absolute {
 				envFile = filepath.Join(home, "secrets.env")
 			}
+			writeTestFile(t, resolvePath(envFile, dir), "export TRUST_TEST=1\n")
 			if tc.existing {
 				writeTestFile(t, xdgConfigTOML(home), "[claude]\nenv_file = \""+envFile+"\"\n")
 			} else {
