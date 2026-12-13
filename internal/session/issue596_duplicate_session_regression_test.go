@@ -19,6 +19,11 @@ func startIssue596Decoy(t *testing.T, home, claudeID string) string {
 		t.Fatalf("start decoy: %v", err)
 	}
 	t.Cleanup(func() { _ = decoy.Kill() })
+	// Model a stale Claude owner, not an unrelated shell that merely
+	// inherited an environment variable.
+	if err := stampRuntimeCandidate(decoy.GetTmuxSession(), decoy.runtimeStateSnapshot(), "claude", claudeID); err != nil {
+		t.Fatal(err)
+	}
 	name := decoy.GetTmuxSession().Name
 	if err := exec.Command("tmux", "set-environment", "-t", name, "CLAUDE_SESSION_ID", claudeID).Run(); err != nil {
 		t.Fatalf("stamp decoy env: %v", err)
@@ -94,6 +99,16 @@ func TestRegression_Issue596_SpawnKillsDuplicateClaudeSession(t *testing.T) {
 			inst.Title = "issue596-" + tc.name
 			const claudeID = "59659659-6596-4596-8596-596596596596"
 			inst.ClaudeSessionID = claudeID
+			// Cross-instance cleanup requires a durable conversation owner.
+			// A pane variable alone cannot authorize killing another session.
+			storage, err := NewStorageWithProfile("_test_issue596")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = storage.Close() })
+			if err := storage.InsertSessionAndVerify(inst, nil); err != nil {
+				t.Fatal(err)
+			}
 			t.Cleanup(func() { _ = inst.Kill() })
 
 			decoy := tc.spawn(t, inst, home, claudeID)

@@ -45,7 +45,7 @@ func (s *Server) handleSessionOpenPages(w http.ResponseWriter, r *http.Request, 
 	}
 	service, ok := s.menuData.(*SessionDataService)
 	if !ok {
-		service = NewSessionDataService(s.cfg.Profile)
+		service = NewWebSessionDataService(s.cfg.Profile, s.cfg.ReadOnly)
 	}
 	inst, _, err := loadTimelineSession(service, sessionID)
 	if err != nil {

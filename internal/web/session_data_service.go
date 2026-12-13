@@ -44,6 +44,7 @@ type SessionDataService struct {
 	openStorage      storageOpener
 	now              func() time.Time
 	refreshLiveState bool
+	readOnly         bool
 	loadHookStatuses func() map[string]*session.HookStatus
 	// Test seams for the menu status pass; zero values mean the defaults
 	// (refreshMenuTmuxCaches, menuCacheRefreshAge).
@@ -70,7 +71,14 @@ type SessionDataService struct {
 // afterwards (see resolveAndOpenStorage), so Profile()/BuildMenuSnapshot
 // still report the true effective name rather than the raw input.
 func NewSessionDataService(profile string) *SessionDataService {
+	return NewWebSessionDataService(profile, false)
+}
+
+// NewWebSessionDataService carries the server's mutation policy through
+// to live status probes on the menu's storage snapshots.
+func NewWebSessionDataService(profile string, readOnly bool) *SessionDataService {
 	return &SessionDataService{
+		readOnly:         readOnly,
 		profile:          profile,
 		openStorage:      defaultStorageOpener,
 		now:              time.Now,
@@ -421,7 +429,9 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 			if quiet && s.quietStatus.reuse(inst, quietKey, now) {
 				return nil
 			}
-			if quiet && s.quietStatus.prepareUnchangedRecheck(inst, quietKey) {
+			if s.readOnly {
+				_ = statusPass.PreviewStatus(inst)
+			} else if quiet && s.quietStatus.prepareUnchangedRecheck(inst, quietKey) {
 				_ = statusPass.UpdateStatusOnly(inst)
 			} else {
 				_ = statusPass.UpdateStatus(inst)

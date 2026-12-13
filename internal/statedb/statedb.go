@@ -2630,10 +2630,6 @@ func (s *StateDB) ClaimDevinSessionBinding(id, sessionID string, detectedAt time
 	return claimed, err
 }
 
-// saveAfterPreRead runs in saveInstancesOnce between its pre-read and its
-// write transaction. Tests commit a concurrent claim there.
-var saveAfterPreRead = func() {}
-
 // liveDevinBindings reads every stored devin binding (session id and
 // detected-at, as JSON) inside tx.
 func liveDevinBindings(tx runtimeQueryExecutor) (map[string][2]json.RawMessage, error) {

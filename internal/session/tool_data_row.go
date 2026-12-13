@@ -32,37 +32,35 @@ import (
 type rowToolData struct {
 	statedb.ToolDataBlob
 
-	OpenCodeSessionLocation   openCodeSessionLocation `json:"opencode_session_location"`
-	IdleTimeoutSecs           int64                   `json:"idle_timeout_secs"`
-	Favorite                  bool                    `json:"favorite"`
-	SubcommandPassthrough     bool                    `json:"subcommand_passthrough"`
-	TrackCommandExit          bool                    `json:"track_command_exit"`
-	PiSocketExported          bool                    `json:"pi_socket_exported"`
-	LaunchedTool              string                  `json:"launched_tool"`
-	LaunchTmuxSession         string                  `json:"launch_tmux_session"`
-	IdentityInjectionDisabled bool                    `json:"identity_injection_disabled"`
-	ConductorName             string                  `json:"conductor_name"`
-	ReportsTo                 string                  `json:"reports_to"`
-	ContextLevel              string                  `json:"context_level"`
-	InstructionsFiles         []string                `json:"instructions_files"`
-	QueuedMessage             string                  `json:"queued_message"`
-	PromptSuggestions         string                  `json:"prompt_suggestions"`
-	WaitTimeout               string                  `json:"wait_timeout"`
-	IntendedSwitch            *IntendedSwitch         `json:"intended_switch"`
-	LimitVerdictResetAt       *time.Time              `json:"limit_verdict_reset_at"`
-	ClaudeSessionIDUnverified bool                    `json:"claude_session_id_unverified"`
-	LastStartedAt             int64                   `json:"last_started_at"`
-	GenericSessionID          string                  `json:"generic_session_id"`
-	GenericDetectedAt         int64                   `json:"generic_detected_at"`
-	GenericSessionTool        string                  `json:"generic_session_tool"`
-	GenericSessionCommand     string                  `json:"generic_session_command"`
-	GenericSessionLocation    string                  `json:"generic_session_location"`
-	LastActivityAt            int64                   `json:"last_activity_at"`
-	HookLag                   hookLagRecord           `json:"hook_lag"`
-	HermesDetectedAt          int64                   `json:"hermes_detected_at"`
-	KimiDetectedAt            int64                   `json:"kimi_detected_at"`
-	AntigravityDetectedAt     int64                   `json:"antigravity_detected_at"`
-	DevinDetectedAt           int64                   `json:"devin_detected_at"`
+	OpenCodeSessionLocation openCodeSessionLocation `json:"opencode_session_location"`
+	IdleTimeoutSecs         int64                   `json:"idle_timeout_secs"`
+	Favorite                bool                    `json:"favorite"`
+	SubcommandPassthrough   bool                    `json:"subcommand_passthrough"`
+	TrackCommandExit        bool                    `json:"track_command_exit"`
+	statedb.RuntimeLaunchRecord
+	IdentityInjectionDisabled bool            `json:"identity_injection_disabled"`
+	ConductorName             string          `json:"conductor_name"`
+	ReportsTo                 string          `json:"reports_to"`
+	ContextLevel              string          `json:"context_level"`
+	InstructionsFiles         []string        `json:"instructions_files"`
+	QueuedMessage             string          `json:"queued_message"`
+	PromptSuggestions         string          `json:"prompt_suggestions"`
+	WaitTimeout               string          `json:"wait_timeout"`
+	IntendedSwitch            *IntendedSwitch `json:"intended_switch"`
+	LimitVerdictResetAt       *time.Time      `json:"limit_verdict_reset_at"`
+	ClaudeSessionIDUnverified bool            `json:"claude_session_id_unverified"`
+	LastStartedAt             int64           `json:"last_started_at"`
+	GenericSessionID          string          `json:"generic_session_id"`
+	GenericDetectedAt         int64           `json:"generic_detected_at"`
+	GenericSessionTool        string          `json:"generic_session_tool"`
+	GenericSessionCommand     string          `json:"generic_session_command"`
+	GenericSessionLocation    string          `json:"generic_session_location"`
+	LastActivityAt            int64           `json:"last_activity_at"`
+	HookLag                   hookLagRecord   `json:"hook_lag"`
+	HermesDetectedAt          int64           `json:"hermes_detected_at"`
+	KimiDetectedAt            int64           `json:"kimi_detected_at"`
+	AntigravityDetectedAt     int64           `json:"antigravity_detected_at"`
+	DevinDetectedAt           int64           `json:"devin_detected_at"`
 
 	// Keys the helpers look up in a map; see the type comment.
 	DeepSeekTask            json.RawMessage `json:"deepseek_task"`
@@ -111,6 +109,22 @@ func instanceDataFromRow(r *statedb.InstanceRow) *InstanceData {
 		Pin:                 PinMode(r.Pin),
 	}
 	applyRowToolData(d, r)
+	// Tool data carries compatibility copies; the registry snapshot owns
+	// runtime identity, conversation bindings and the launch decision.
+	d.Incarnation = r.Incarnation
+	d.LastStartedAt = r.LastStartedAt
+	d.RuntimeGeneration = r.RuntimeGeneration
+	d.StatusRevision = r.StatusRevision
+	d.RuntimeBindings = r.RuntimeBindings
+	d.ClaudeSessionID, d.ClaudeDetectedAt = runtimeBindingValue(r.RuntimeBindings, "claude")
+	d.CopilotSessionID, d.CopilotDetectedAt = runtimeBindingValue(r.RuntimeBindings, "copilot")
+	d.CodexSessionID, d.CodexDetectedAt = runtimeBindingValue(r.RuntimeBindings, "codex")
+	d.GeminiSessionID, d.GeminiDetectedAt = runtimeBindingValue(r.RuntimeBindings, "gemini")
+	previousID := d.OpenCodeSessionID
+	d.OpenCodeSessionID, d.OpenCodeDetectedAt = runtimeBindingValue(r.RuntimeBindings, "opencode")
+	if previousID != d.OpenCodeSessionID {
+		d.OpenCodeSessionDir = ReadOpenCodeSessionDirFromToolData(r.ToolData, d.OpenCodeSessionID)
+	}
 	return d
 }
 
@@ -158,8 +172,8 @@ func applyRowToolData(d *InstanceData, r *statedb.InstanceRow) {
 	d.SubcommandPassthrough = v.SubcommandPassthrough
 	d.TrackCommandExit = v.TrackCommandExit
 	// ReadLaunchDecisionFromToolData
-	if r.TmuxSession != "" && v.LaunchTmuxSession == r.TmuxSession {
-		d.PiSocketExported, d.LaunchedTool = v.PiSocketExported, v.LaunchedTool
+	if v.RuntimeLaunchRecord.Matches(rowLaunchState(r), r.Incarnation) {
+		d.PiSocketExported, d.LaunchedTool = v.PiSocketExported, v.Tool
 	}
 	d.IdentityInjectionDisabled = v.IdentityInjectionDisabled
 	d.ConductorName = v.ConductorName

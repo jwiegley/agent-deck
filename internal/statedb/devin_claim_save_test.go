@@ -21,10 +21,8 @@ func TestSaveInstances_KeepsDevinClaimCommittedAfterPreRead(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	old := saveAfterPreRead
-	t.Cleanup(func() { saveAfterPreRead = old })
-	saveAfterPreRead = func() {
-		saveAfterPreRead = func() {}
+	db.testBeforeInstanceWriteTransaction = func() {
+		db.testBeforeInstanceWriteTransaction = nil
 		if claimed, err := db.ClaimDevinSessionBinding("devin-a", "conv-x", now); err != nil || !claimed {
 			t.Errorf("claim between pre-read and write = %v, %v", claimed, err)
 		}

@@ -76,7 +76,7 @@ func (i *Instance) updateClaudeSession(excludeIDs map[string]bool, observation R
 			} else {
 				// #1815: own pane env is a weak vouch, applied only after the
 				// durable owner accepted the observation.
-				i.noteClaudeSessionIDFromOwnPane()
+				i.noteClaudeSessionIDValueFromOwnPane(sessionID)
 			}
 		}
 	}
@@ -972,7 +972,7 @@ func (i *Instance) SyncSessionIDsFromTmux() {
 		}
 		if item.kind == "claude" {
 			// #1815: own pane env is a weak vouch, after durable acceptance.
-			i.noteClaudeSessionIDFromOwnPane()
+			i.noteClaudeSessionIDValueFromOwnPane(id)
 		}
 	}
 

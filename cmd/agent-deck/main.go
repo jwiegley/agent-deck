@@ -1513,7 +1513,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error: failed to resolve profile for web server: %v\n", err)
 			exitCLI(1)
 		}
-		fallbackMenuData := web.NewSessionDataService(effectiveProfile)
+		fallbackMenuData := web.NewWebSessionDataService(effectiveProfile, webOptions.readOnly)
 		liveMenuData := web.NewMemoryMenuData(fallbackMenuData)
 		homeModel.SetWebMenuData(liveMenuData)
 

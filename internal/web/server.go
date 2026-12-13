@@ -179,7 +179,7 @@ func NewServer(cfg Config) *Server {
 
 	menuData := cfg.MenuData
 	if menuData == nil {
-		menuData = NewSessionDataService(cfg.Profile)
+		menuData = NewWebSessionDataService(cfg.Profile, cfg.ReadOnly)
 	}
 
 	mutationLimiter := rate.NewLimiter(rate.Limit(20), 40) // 20 req/s, burst 40

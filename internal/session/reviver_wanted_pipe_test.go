@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
@@ -31,7 +32,7 @@ func pipeReviver(t *testing.T, want func(string) bool, revived *int) *Reviver {
 	})
 
 	r := NewReviver()
-	r.ReviveAction = func(*Instance) error { *revived++; return nil }
+	r.ReviveActionIfCurrent = func(*Instance, statedb.RuntimeState, string) error { *revived++; return nil }
 	r.Breaker = NewReviveBreaker(nil)
 	r.AuthHeld = nil
 	r.Log = nil
