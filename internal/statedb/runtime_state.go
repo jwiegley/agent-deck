@@ -884,6 +884,25 @@ func (s *StateDB) ReadRuntimeState(instanceID string) (RuntimeState, bool, error
 		FROM instance_runtime_state WHERE instance_id = ?`, instanceID))
 }
 
+// ReadOwnedRuntimeState validates the parent and reads its runtime in one
+// SQLite snapshot. A replacement cannot slip between two separate reads.
+func (s *StateDB) ReadOwnedRuntimeState(instanceID, incarnation string) (RuntimeState, bool, error) {
+	if instanceID == "" || incarnation == "" {
+		return RuntimeState{}, false, ErrInstanceParentConflict
+	}
+	state, found, err := runtimeStateFromScanner(s.db.QueryRow(`
+		SELECT r.instance_id, r.runtime_generation, r.status_revision,
+		       r.tmux_session, r.tmux_socket_name, r.status, r.last_started_at
+		FROM instance_runtime_state r
+		JOIN instances p ON p.id = r.instance_id
+		JOIN instance_incarnation t ON t.instance_id = p.id
+		WHERE r.instance_id = ? AND t.incarnation = ?`, instanceID, incarnation))
+	if err == nil && !found {
+		err = s.ValidateInstanceIncarnation(instanceID, incarnation)
+	}
+	return state, found, err
+}
+
 // EnsureRuntimeState creates generation zero for the exact persisted logical
 // instance identified by expectedIncarnation. Existing authoritative state is
 // returned unchanged. The parent check and possible insert share the same

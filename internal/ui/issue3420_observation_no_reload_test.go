@@ -86,6 +86,15 @@ func (c *issue3420LoadCapture) runFullLoadToCompletion(t *testing.T, cmd tea.Cmd
 	require.False(t, c.h.isReloading, "isReloading must clear when reload completes")
 }
 
+func writeIssue3420Binding(t *testing.T, db *statedb.StateDB, id, value string) {
+	t.Helper()
+	row, err := db.LoadInstanceByID(id)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	_, err = db.CommitRuntimeBinding(id, row.Incarnation, row.RuntimeGeneration, "claude", row.RuntimeBindings["claude"].Revision, value)
+	require.NoError(t, err)
+}
+
 // setupIssue3420Home creates an isolated Home with two fixture instances
 // (errInst in StatusError and activeInst in StatusWaiting), a fake tmux counter
 // that reports no live sessions, and a settled StorageWatcher.
@@ -111,7 +120,7 @@ if [ "$1" = -u ]; then shift; fi
 if [ "$1" = -L ] || [ "$1" = -S ]; then shift 2; fi
 case "$1" in
 has-session) exit 1 ;;
-list-sessions|list-windows|list-panes) exit 1 ;;
+list-sessions|list-windows|list-panes) exit 0 ;;
 *) exit 1 ;;
 esac
 `, callsPath)
@@ -239,8 +248,9 @@ func TestIssue3420_ObservationOnlyChangeAppliesInPlaceWithoutFullReload(t *testi
 
 	// 2. Commit observation-only status + last_accessed + hook_lag writes.
 	obsAccessed := time.Now().Add(-5 * time.Second).Truncate(time.Second)
-	_, err := db.DB().Exec("UPDATE instances SET status = ?, last_accessed = ? WHERE id = ?",
-		string(session.StatusRunning), obsAccessed.Unix(), activeInst.ID)
+	err := db.WriteStatus(activeInst.ID, string(session.StatusRunning), "claude")
+	require.NoError(t, err)
+	err = db.WriteLastAccessed(activeInst.ID, obsAccessed)
 	require.NoError(t, err)
 	hookLagRaw := json.RawMessage(`{"hook_ts":1700000000,"first_idle_at":1700000005,"last_idle_at":1700000020,"last_sample_at":1700000020,"last_sample_at_ms":1700000020000}`)
 	require.NoError(t, db.WriteToolDataExtra(activeInst.ID, "hook_lag", hookLagRaw))
@@ -253,6 +263,10 @@ func TestIssue3420_ObservationOnlyChangeAppliesInPlaceWithoutFullReload(t *testi
 	require.Same(t, errInst, h.getInstanceByID(errInst.ID), "error instance must NOT be replaced")
 	require.Same(t, activeInst, h.getInstanceByID(activeInst.ID), "active instance must NOT be replaced")
 	require.Equal(t, session.StatusRunning, activeInst.GetStatusThreadSafe(), "observed status must be applied in place")
+	durable, found, err := db.ReadRuntimeState(activeInst.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, durable.StatusRevision, activeInst.RuntimeState().StatusRevision, "next probe must use the observed revision")
 	require.Equal(t, obsAccessed.Unix(), activeInst.GetLastAccessedAtThreadSafe().Unix(), "observed last_accessed must be applied in place")
 
 	// 3. Heartbeat / metadata-only Touch must not signal or replace instances.
@@ -308,7 +322,7 @@ func TestIssue3420_StructuralChangesTriggerFullReload(t *testing.T) {
 		{
 			name: "native_binding_in_tool_data",
 			mutate: func(t *testing.T, db *statedb.StateDB, _, activeInst *session.Instance) {
-				require.NoError(t, db.WriteToolDataExtra(activeInst.ID, "claude_session_id", json.RawMessage(`"claude-sess-xyz"`)))
+				writeIssue3420Binding(t, db, activeInst.ID, "claude-sess-xyz")
 			},
 			verify: func(t *testing.T, h *Home, _, activeInst *session.Instance) {
 				require.Equal(t, "claude-sess-xyz", h.getInstanceByID(activeInst.ID).ClaudeSessionID)
@@ -406,9 +420,10 @@ func TestIssue3420_StructuralChangesTriggerFullReload(t *testing.T) {
 
 		// Genuine spawn change on errInst (new last_started_at).
 		newStart := time.Now().Truncate(time.Second)
-		rawStart, err := json.Marshal(newStart.Unix())
-		require.NoError(t, err)
-		require.NoError(t, storage.GetDB().WriteToolDataExtra(errInst.ID, "last_started_at", rawStart))
+		next := errInst.RuntimeState()
+		next.Generation++
+		next.LastStartedAt = newStart
+		require.NoError(t, storage.GetDB().CommitRuntimeTransition(next.Generation-1, errInst.PersistenceIncarnation(), next))
 
 		seqBefore := h.sessionLoadSequence
 		w.checkAndNotify()
@@ -840,7 +855,7 @@ func TestIssue3420_HookLagOnlyObservationRefreshesRenderSnapshot(t *testing.T) {
 	// Align persisted and in-memory status to running first so the subsequent
 	// hook_lag write is purely a hook_lag-only observation (no status/last_accessed/
 	// last_activity_at delta).
-	_, err := db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusRunning), activeInst.ID)
+	err := db.WriteStatus(activeInst.ID, string(session.StatusRunning), "claude")
 	require.NoError(t, err)
 	w.checkAndNotify()
 	requireWatcherSignal(t, w)
@@ -906,9 +921,9 @@ func TestIssue3420_UnknownPersistedStatusFallsBackToFullReload(t *testing.T) {
 	db := storage.GetDB()
 
 	origErrStatus := errInst.GetStatusThreadSafe()
-	_, err := db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusIdle), errInst.ID)
+	err := db.WriteStatus(errInst.ID, string(session.StatusIdle), "claude")
 	require.NoError(t, err)
-	_, err = db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", "bogus_unknown_status", activeInst.ID)
+	err = db.WriteStatus(activeInst.ID, "bogus_unknown_status", "claude")
 	require.NoError(t, err)
 
 	seqBefore := h.sessionLoadSequence
@@ -933,7 +948,7 @@ func TestIssue3420_InPlaceStatusReconciliation(t *testing.T) {
 	db := storage.GetDB()
 
 	// Transition waiting -> idle: tmux session should be acknowledged.
-	_, err := db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusIdle), activeInst.ID)
+	err := db.WriteStatus(activeInst.ID, string(session.StatusIdle), "claude")
 	require.NoError(t, err)
 	seqBefore := h.sessionLoadSequence
 	w.checkAndNotify()
@@ -945,7 +960,7 @@ func TestIssue3420_InPlaceStatusReconciliation(t *testing.T) {
 	require.Equal(t, session.StatusIdle, h.getSessionRenderState(activeInst).status)
 
 	// Transition idle -> running: running is authoritative and must clear acknowledgment.
-	_, err = db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusRunning), activeInst.ID)
+	err = db.WriteStatus(activeInst.ID, string(session.StatusRunning), "claude")
 	require.NoError(t, err)
 	w.checkAndNotify()
 	requireWatcherSignal(t, w)
@@ -957,7 +972,7 @@ func TestIssue3420_InPlaceStatusReconciliation(t *testing.T) {
 
 	// Unchanged status = idle, but tmux session drifted to unacknowledged:
 	// an observation-only write must still reconcile acknowledgment to true.
-	_, err = db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusIdle), activeInst.ID)
+	err = db.WriteStatus(activeInst.ID, string(session.StatusIdle), "claude")
 	require.NoError(t, err)
 	w.checkAndNotify()
 	requireWatcherSignal(t, w)
@@ -982,7 +997,7 @@ func TestIssue3420_InPlaceStatusReconciliation(t *testing.T) {
 
 	// Unchanged status = running, but tmux session drifted to acknowledged:
 	// an observation-only write must still clear acknowledgment.
-	_, err = db.DB().Exec("UPDATE instances SET status = ? WHERE id = ?", string(session.StatusRunning), activeInst.ID)
+	err = db.WriteStatus(activeInst.ID, string(session.StatusRunning), "claude")
 	require.NoError(t, err)
 	w.checkAndNotify()
 	requireWatcherSignal(t, w)
@@ -1086,8 +1101,9 @@ func runIssue3420RandomConvergenceSequence(t *testing.T, seed int64, ops []byte)
 			if id := pickID(); id != "" {
 				nextBaseTime = nextBaseTime.Add(time.Second)
 				st := validStatuses[rng.Intn(len(validStatuses))]
-				_, err := db.DB().Exec("UPDATE instances SET status = ?, last_accessed = ? WHERE id = ?",
-					string(st), nextBaseTime.Unix(), id)
+				err := db.WriteStatus(id, string(st), "claude")
+				require.NoError(t, err)
+				err = db.WriteLastAccessed(id, nextBaseTime)
 				require.NoError(t, err)
 			}
 		case 2: // Observation write: hook_lag
@@ -1108,8 +1124,7 @@ func runIssue3420RandomConvergenceSequence(t *testing.T, seed int64, ops []byte)
 			}
 		case 4: // Structural write: native tool_data binding
 			if id := pickID(); id != "" {
-				raw := json.RawMessage(fmt.Sprintf(`"claude-sid-%d-%d"`, seed, step))
-				require.NoError(t, db.WriteToolDataExtra(id, "claude_session_id", raw))
+				writeIssue3420Binding(t, db, id, fmt.Sprintf("claude-sid-%d-%d", seed, step))
 			}
 		case 5: // Structural write: add instance (bounded to keep test fast)
 			if len(knownIDs()) < 5 {

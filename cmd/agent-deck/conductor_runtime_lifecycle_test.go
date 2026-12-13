@@ -128,6 +128,11 @@ func registerLiveLegacyWriter(t *testing.T, home string) {
 // SaveGroupsOnly fails after the conditional delete has committed.
 func failGroupWrites(t *testing.T, home string) {
 	t.Helper()
+	// Unchanged groups are not rewritten. A surviving member with a
+	// missing group makes the post-delete group save materialize it.
+	execTeardownTestStateDB(t, home, `INSERT INTO instances
+		(id, title, project_path, group_path, created_at)
+		VALUES ('survivor', 'survivor', '/tmp', 'missing-group', 1)`)
 	for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
 		execTeardownTestStateDB(t, home, `CREATE TRIGGER teardown_test_fail_group_`+strings.ToLower(op)+
 			` BEFORE `+op+` ON groups BEGIN SELECT RAISE(ABORT, 'injected group write failure'); END`)

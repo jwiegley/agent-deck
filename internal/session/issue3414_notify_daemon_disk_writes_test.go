@@ -63,6 +63,9 @@ func TestIssue3414_NotifyDaemon_SteadyStateDiskWriteRate(t *testing.T) {
 		}
 		inst := NewInstanceWithGroupAndTool(name, projDir, DefaultGroupPath, "shell")
 		inst.Command = "sleep 60"
+		if _, err := storage.InsertSessionIfAbsent(inst); err != nil {
+			t.Fatalf("seed session %d: %v", idx, err)
+		}
 		if err := inst.Start(); err != nil {
 			t.Fatalf("start session %d: %v", idx, err)
 		}
@@ -98,6 +101,9 @@ func TestIssue3414_NotifyDaemon_SteadyStateDiskWriteRate(t *testing.T) {
 			if ts := inst.GetTmuxSession(); ts != nil {
 				_ = ts.SetEnvironment("CODEX_SESSION_ID", sid)
 			}
+		}
+		if err := PersistSelectedStatus(storage, inst, StatusWaiting); err != nil {
+			t.Fatalf("set waiting status %d: %v", idx, err)
 		}
 		instances = append(instances, inst)
 	}

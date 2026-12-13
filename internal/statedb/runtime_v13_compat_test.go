@@ -159,6 +159,10 @@ func TestRuntimeLifecycle_V13FullSchemaMigrationCompatibility(t *testing.T) {
 		t.Fatalf("v13 payload changed during migration\nbefore:\n%s\nafter:\n%s", before, got)
 	}
 	assertV13ReadQueries(t, db.DB())
+	var backfill string
+	if err := db.DB().QueryRow("SELECT value FROM metadata WHERE key = ?", costMessageIDBackfillKey).Scan(&backfill); err != nil || backfill != "1" {
+		t.Fatalf("cost message ID migration marker = %q, err = %v", backfill, err)
+	}
 
 	var schemaVersion string
 	if err := db.DB().QueryRow(`SELECT value FROM metadata WHERE key = 'schema_version'`).Scan(&schemaVersion); err != nil {
@@ -369,18 +373,15 @@ func seedV13SchemaFixture(t *testing.T, db *sql.DB) {
 }
 
 // snapshotV13Payload reads every v13 application table through an explicit
-// v13 column projection. The schema version and the new trailing heartbeat
-// column are the only fields expected to differ after migration, so neither is
-// included. Values are encoded with their SQLite/driver type and raw bytes.
+// v13 column projection. Exclude schema bookkeeping, including migration
+// markers and the new heartbeat column. Preserve SQLite types and raw bytes.
 func snapshotV13Payload(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	queries := []struct {
 		name  string
 		query string
 	}{
-		// The one-time hook cost fold (foldLegacyHookCostRows) records itself
-		// in metadata; that marker is migration bookkeeping, not v13 payload.
-		{"metadata", `SELECT key, value FROM metadata WHERE key NOT IN ('schema_version', '` + costHookDedupeKey + `') ORDER BY key`},
+		{"metadata", `SELECT key, value FROM metadata WHERE key NOT IN ('schema_version', '` + costHookDedupeKey + `', '` + costMessageIDBackfillKey + `') ORDER BY key`},
 		{"instances", `SELECT id, title, project_path, group_path, sort_order, command, wrapper, tool,
 			status, tmux_session, tmux_socket_name, created_at, last_accessed, parent_session_id,
 			is_conductor, no_transition_notify, title_locked, worktree_path, worktree_repo,
