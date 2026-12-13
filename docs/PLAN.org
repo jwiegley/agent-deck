@@ -780,6 +780,37 @@ Possible fix: a `uname -s` guard on Step 5, or skip the bridge plist when launch
 ]
 #+end_src
 
+* DONE [#C] Recheck stale spinner before waking parent for a silent Claude settle
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-fmh
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-13 Sun 10:20]
+:MODIFIED: [2026-12-13 Sun 10:22]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-13 Sun 10:22]
+:CLOSE_REASON: Pre-push caught a running substate on a waiting edge. Confirm an empty live Claude prompt before suppression. Reproduced in real tmux; targeted unit and binary tests passed three times under -race.
+:SOURCE_REPO: .
+:ORIGINAL_SIZE: 0
+:END:
+
+** Dependencies
+
+#+begin_src json
+[
+  {
+    "issue_id": "agent-deck-fmh",
+    "depends_on_id": "agent-deck-8x4",
+    "type": "discovered-from",
+    "created_at": "2026-12-13T18:20:40.966672Z",
+    "created_by": "johnw",
+    "metadata": "{}",
+    "thread_id": ""
+  }
+]
+#+end_src
+
 * TODO [#D] Review the visualcheck 14-fork DIFF against its golden
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17
