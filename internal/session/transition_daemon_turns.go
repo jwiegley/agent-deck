@@ -195,9 +195,18 @@ func (d *TransitionDaemon) emitTurnInner(profile string, inst *Instance, byID ma
 		// elapsed above; a later reply changes the transcript signal and is
 		// classified on the next poll. Keep unknown panes, missing transcripts
 		// and errors on the legacy attention path.
-		if readableTranscript && IsClaudeCompatible(inst.Tool) &&
-			event.Substate == string(SubstateIdleAtEmptyPrompt) &&
-			(to == string(StatusIdle) || to == string(StatusWaiting)) {
+		settled := readableTranscript && IsClaudeCompatible(inst.Tool) &&
+			(to == string(StatusIdle) || to == string(StatusWaiting))
+		if settled && event.Substate == string(SubstateRunning) {
+			// The status edge can precede the pane cache refresh. Only a
+			// successful capture confirming an empty prompt can veto a wake.
+			if pane := inst.GetTmuxSession(); pane != nil {
+				if sub := inst.reconcileSubstate(pane.GetSubstateEvidence().Substate); sub == SubstateIdleAtEmptyPrompt {
+					event.Substate = string(sub)
+				}
+			}
+		}
+		if settled && event.Substate == string(SubstateIdleAtEmptyPrompt) {
 			_ = BumpInboxStats(statsParent, func(s *InboxStats) { s.NoiseSuppressed++ })
 			event.DeliveryResult = transitionDeliveryDropped
 			return event, true

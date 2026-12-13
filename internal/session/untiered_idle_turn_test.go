@@ -5,6 +5,26 @@ import (
 	"time"
 )
 
+func TestUntieredIdleTurnRechecksStaleSpinner(t *testing.T) {
+	pane, cleanup := startPaneInstance(t, "claude", "silent-settle", a5PaneEmptyPrompt)
+	defer cleanup()
+	f := newTurnTestFixture(t)
+	f.child.tmuxSession = pane.tmuxSession
+	f.child.tmuxSession.Command = "claude" // Start recorded the fixture's shell command.
+	f.appendSettled(t, `{"type":"system","subtype":"init"}`)
+	if sub := f.child.Substate(); sub != SubstateIdleAtEmptyPrompt {
+		t.Fatalf("live pane = %q, want empty prompt", sub)
+	}
+	// The status edge has arrived but the previous pass cached a spinner.
+	saved := turnCachedSubstate
+	turnCachedSubstate = func(*Instance) Substate { return SubstateRunning }
+	t.Cleanup(func() { turnCachedSubstate = saved })
+	ev, ok := f.d.emitTurn("default", f.child, f.byID, "running", "waiting", time.Now(), true)
+	if !ok || ev.DeliveryResult != transitionDeliveryDropped || len(f.inboxRecords(t)) != 0 || *f.sends != 0 {
+		t.Fatalf("silent settle with stale spinner woke parent: %+v", ev)
+	}
+}
+
 func TestUntieredIdleTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name, status string
@@ -16,6 +36,7 @@ func TestUntieredIdleTurn(t *testing.T) {
 		{"waiting", "waiting", SubstateIdleAtEmptyPrompt, true, false},
 		{"error", "error", SubstateIdleAtEmptyPrompt, true, true},
 		{"unknown pane", "waiting", SubstateNone, true, true},
+		{"spinner without live pane", "waiting", SubstateRunning, true, true},
 		{"permission prompt", "waiting", SubstateInteractiveMenu, true, true},
 		{"usage limit", "waiting", SubstateUsageLimit, true, true},
 		{"no transcript", "waiting", SubstateIdleAtEmptyPrompt, false, true},
