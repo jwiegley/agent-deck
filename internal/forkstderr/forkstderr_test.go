@@ -270,8 +270,8 @@ func helperConcurrent(sink string) {
 		os.Exit(8)
 	}
 	stop := make(chan struct{})
-	var wg, ranOnce sync.WaitGroup
-	ranOnce.Add(concurrentWriters)
+	var wg, ready sync.WaitGroup
+	ready.Add(concurrentWriters)
 	var failed sync.Once
 	fail := func() { failed.Do(func() { os.Exit(9) }) }
 	for w := 0; w < concurrentWriters; w++ {
@@ -295,11 +295,14 @@ func helperConcurrent(sink string) {
 					fail()
 				}
 				if i == 0 {
-					ranOnce.Done()
+					ready.Done()
 				}
 			}
 		}(w)
 	}
+	// Start the diversion rounds with writers running. On a busy runner
+	// the entire loop can otherwise finish before any writer is scheduled.
+	ready.Wait()
 	for i := 0; i < concurrentRounds; i++ {
 		restore, err := divertTo(sink)
 		if err != nil {
@@ -309,7 +312,6 @@ func helperConcurrent(sink string) {
 			os.Exit(10)
 		}
 	}
-	ranOnce.Wait()
 	close(stop)
 	wg.Wait()
 	os.Exit(0)

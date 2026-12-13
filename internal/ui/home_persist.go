@@ -62,7 +62,6 @@ func (h *Home) applyObservedSnapshotInPlace(snap *statedb.RegistrySnapshotResult
 		return false
 	}
 	targets := make([]*session.Instance, len(snap.Instances))
-	statuses := make([]session.Status, len(snap.Instances))
 	for i, row := range snap.Instances {
 		if row == nil {
 			h.instancesMu.RUnlock()
@@ -73,13 +72,12 @@ func (h *Home) applyObservedSnapshotInPlace(snap *statedb.RegistrySnapshotResult
 			h.instancesMu.RUnlock()
 			return false
 		}
-		parsedStatus, valid := session.ParsePersistedStatus(row.Status)
+		_, valid := session.ParsePersistedStatus(row.Status)
 		if !valid {
 			h.instancesMu.RUnlock()
 			return false
 		}
 		targets[i] = inst
-		statuses[i] = parsedStatus
 	}
 	snapshotInstances := make([]*session.Instance, len(h.instances))
 	copy(snapshotInstances, h.instances)
@@ -88,7 +86,7 @@ func (h *Home) applyObservedSnapshotInPlace(snap *statedb.RegistrySnapshotResult
 	changed := false
 	for i, row := range snap.Instances {
 		inst := targets[i]
-		if inst.ApplyObservedStatusAt(statuses[i], acks[row.ID], ackAt[row.ID]) {
+		if inst.ApplyObservedRowStatus(row, acks[row.ID], ackAt[row.ID]) {
 			changed = true
 		}
 		if inst.ApplyObservedLastAccessed(row.LastAccessed) {

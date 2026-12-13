@@ -1051,6 +1051,16 @@ func (i *Instance) ApplyObservedStatus(next Status, persistedAck bool) bool {
 // an idle or seen verdict that would hide that turn is not applied, unless
 // the row's visit, or a later one here, comes after it.
 func (i *Instance) ApplyObservedStatusAt(next Status, persistedAck bool, persistedAckAt time.Time) bool {
+	return i.applyObservedStatus(next, persistedAck, persistedAckAt, nil)
+}
+
+// ApplyObservedRowStatus adopts the watcher's revision with its verdict.
+// A local transition or a newer probe can win while the snapshot is queued.
+func (i *Instance) ApplyObservedRowStatus(row *statedb.InstanceRow, persistedAck bool, persistedAckAt time.Time) bool {
+	return i.applyObservedStatus(Status(row.Status), persistedAck, persistedAckAt, row)
+}
+
+func (i *Instance) applyObservedStatus(next Status, persistedAck bool, persistedAckAt time.Time, row *statedb.InstanceRow) bool {
 	if i == nil {
 		return false
 	}
@@ -1060,9 +1070,25 @@ func (i *Instance) ApplyObservedStatusAt(next Status, persistedAck bool, persist
 	// A stopped or error row leaves the seen mark alone: no tmux call, so
 	// the caller never waits behind a pane respawn.
 	i.mu.Lock()
+	// Recheck the runtime after each interval outside i.mu. Adopt the
+	// revision only when publishing the corresponding status.
+	current := func() bool {
+		return row == nil || (i.ID == row.ID && i.persistenceIncarnation == row.Incarnation &&
+			i.RuntimeGeneration == row.RuntimeGeneration && i.StatusRevision <= row.StatusRevision)
+	}
+	publish := func() bool {
+		if row != nil {
+			i.StatusRevision = row.StatusRevision
+		}
+		return i.setObservedStatusLocked(next)
+	}
+	if !current() {
+		i.mu.Unlock()
+		return false
+	}
 	if next == StatusStopped || next == StatusError {
 		defer i.mu.Unlock()
-		return i.setObservedStatusLocked(next)
+		return publish()
 	}
 	// The seen mark is written outside i.mu: the tmux session's lock can be
 	// held by a pane respawn (a subprocess), and status readers must not
@@ -1094,14 +1120,14 @@ func (i *Instance) ApplyObservedStatusAt(next Status, persistedAck bool, persist
 		tmuxSess != nil && !acked &&
 		HookTurnUnseen(&HookStatus{Status: i.hookStatus, Event: i.hookEvent, UpdatedAt: i.hookLastUpdate,
 			ReceivedAt: i.hookReceivedAt, PriorWaitingAt: i.hookPriorWaitingAt}, visit, exact)
-	if (next == StatusIdle && (hidesTurn || liveUnseen)) || i.tmuxSession != tmuxSess {
+	if !current() || (next == StatusIdle && (hidesTurn || liveUnseen)) || i.tmuxSession != tmuxSess {
 		// The idle verdict and its seen mark go together: keep both out.
 		i.mu.Unlock()
 		return false
 	}
 	if tmuxSess == nil {
 		defer i.mu.Unlock()
-		return i.setObservedStatusLocked(next)
+		return publish()
 	}
 	force := i.Status != next
 	i.mu.Unlock()
@@ -1135,7 +1161,7 @@ func (i *Instance) ApplyObservedStatusAt(next Status, persistedAck bool, persist
 	// it (that input's own status pass decides next).
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.tmuxSession != tmuxSess {
+	if !current() || i.tmuxSession != tmuxSess {
 		return ackChanged
 	}
 	published := false
@@ -1146,7 +1172,7 @@ func (i *Instance) ApplyObservedStatusAt(next Status, persistedAck bool, persist
 		if noteVisit {
 			i.noteVisit(persistedAckAt, false)
 		}
-		published = i.setObservedStatusLocked(next)
+		published = publish()
 	})
 	return published || ackChanged
 }

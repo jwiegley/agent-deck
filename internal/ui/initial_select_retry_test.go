@@ -95,13 +95,7 @@ func TestRegression746_LoadSessionsHandlerRetriesInBothBranches(t *testing.T) {
 	if caseIdx == nil {
 		t.Fatal("could not locate `case loadSessionsMsg:` in home.go")
 	}
-	// Walk forward and grab ~8000 chars of case body (well beyond the
-	// actual block, which fits in a few hundred lines).
-	end := caseIdx[1] + 12000
-	if end > len(body) {
-		end = len(body)
-	}
-	caseBody := body[caseIdx[1]:end]
+	caseBody := body[caseIdx[1]:]
 
 	// Trim to the next `case ` at top indentation — tea.Msg cases in Update().
 	nextCaseRe := regexp.MustCompile(`(?m)^\tcase\s+\w`)

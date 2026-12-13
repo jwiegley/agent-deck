@@ -2165,8 +2165,8 @@ func (s *StateDB) WriteStatus(id, status, tool string) error {
 		result, err := conn.ExecContext(ctx, `
 			UPDATE instance_runtime_state
 			SET status = ?, status_revision = status_revision + 1
-			WHERE instance_id = ? AND status <> ?`,
-			status, id, runtimeDestructionStatus)
+			WHERE instance_id = ? AND status <> ? AND status <> ?`,
+			status, id, runtimeDestructionStatus, status)
 		if err != nil {
 			return err
 		}
@@ -2175,7 +2175,16 @@ func (s *StateDB) WriteStatus(id, status, tool string) error {
 			return err
 		}
 		if rows != 1 {
-			return ErrStatusRevisionConflict
+			// Repeating the same verdict must not advance the revision or
+			// dirty the WAL. Still repair a stale tool or acknowledgment.
+			var current string
+			err := conn.QueryRowContext(ctx, "SELECT status FROM instance_runtime_state WHERE instance_id = ?", id).Scan(&current)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err != nil || current != status {
+				return ErrStatusRevisionConflict
+			}
 		}
 		if _, err := conn.ExecContext(ctx, writeStatusSQL+writeStatusChangeGuard, status, tool, status, status, id, status, tool, status); err != nil {
 			return err

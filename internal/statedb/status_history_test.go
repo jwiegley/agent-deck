@@ -127,7 +127,7 @@ func TestStatusHistoryEveryWritePathAppendsARow(t *testing.T) {
 			return err
 		},
 		"PersistInstanceStatusesTx": func(db *StateDB, id string) error {
-			return db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: id, Status: "waiting"}})
+			return db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: id, Incarnation: runtimeTestIncarnation(t, db, id), Status: "waiting"}})
 		},
 		"SaveInstances": func(db *StateDB, id string) error {
 			r := ackRow(id)
@@ -145,6 +145,19 @@ func TestStatusHistoryEveryWritePathAppendsARow(t *testing.T) {
 			db := newTestDB(t)
 			if err := db.SaveInstances([]*InstanceRow{ackRow("s1")}); err != nil {
 				t.Fatal(err)
+			}
+			if name == "SaveInstances" || name == "SaveInstance" {
+				// Full saves preserve runtime status for an existing parent.
+				// Exercise that fence, then a genuine insertion reusing the ID.
+				if err := write(db, "s1"); err != nil {
+					t.Fatal(err)
+				}
+				if rows := readHistoryRows(t, db, "s1"); len(rows) != 1 || rows[0].Status != "idle" {
+					t.Fatalf("stale full save changed history: %+v", rows)
+				}
+				if err := db.DeleteInstance("s1"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := write(db, "s1"); err != nil {
 				t.Fatal(err)
@@ -175,7 +188,7 @@ func TestStatusHistorySameStatusWriteAddsNoRow(t *testing.T) {
 	if _, err := db.WriteStatusIfCurrent("s1", "waiting", "waiting", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: "s1", Status: "waiting"}}); err != nil {
+	if err := db.PersistInstanceStatusesTx([]InstanceStatusUpdate{{ID: "s1", Incarnation: runtimeTestIncarnation(t, db, "s1"), Status: "waiting"}}); err != nil {
 		t.Fatal(err)
 	}
 	r.Title = "renamed"
@@ -426,6 +439,17 @@ func TestStatusHistoryFutureRowsCappedAtNow(t *testing.T) {
 	}
 }
 
+// Exercise the legacy replacement trigger directly: the fork's full-row
+// upsert cannot replace an existing runtime's status.
+func replaceHistoryRow(t *testing.T, db *StateDB, r *InstanceRow) {
+	t.Helper()
+	if _, err := db.DB().Exec(`INSERT OR REPLACE INTO instances
+		(id, title, project_path, created_at, status) VALUES (?, ?, ?, ?, ?)`,
+		r.ID, r.Title, r.ProjectPath, r.CreatedAt.Unix(), r.Status); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // INSERT OR REPLACE deletes the old instances row before the AFTER INSERT
 // trigger runs, so prev_status comes from the session's newest history row,
 // not from the replaced row. After a prune that row is the kept anchor; with
@@ -447,9 +471,7 @@ func TestStatusHistoryReplaceSavePrevStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.Status = "waiting"
-		if err := db.SaveInstances([]*InstanceRow{r}); err != nil {
-			t.Fatal(err)
-		}
+		replaceHistoryRow(t, db, r)
 		got := readHistoryRows(t, db, "s1")
 		if len(got) != 2 || got[1].Status != "waiting" || got[1].Prev != "running" {
 			t.Fatalf("history = %+v, want the kept running anchor then waiting (prev running)", got)
@@ -463,17 +485,13 @@ func TestStatusHistoryReplaceSavePrevStatus(t *testing.T) {
 		}
 		clearHistory(t, db)
 		r.Status = "waiting"
-		if err := db.SaveInstances([]*InstanceRow{r}); err != nil {
-			t.Fatal(err)
-		}
+		replaceHistoryRow(t, db, r)
 		got := readHistoryRows(t, db, "s1")
 		if len(got) != 1 || got[0].Status != "waiting" || got[0].Prev != "" {
 			t.Fatalf("history = %+v, want one waiting row with no prev_status", got)
 		}
-		// The next same-status save dedupes against that first row.
-		if err := db.SaveInstances([]*InstanceRow{r}); err != nil {
-			t.Fatal(err)
-		}
+		// The next same-status replacement dedupes against that first row.
+		replaceHistoryRow(t, db, r)
 		if got := readHistoryRows(t, db, "s1"); len(got) != 1 {
 			t.Fatalf("same-status save added rows: %+v", got)
 		}

@@ -18,6 +18,11 @@ import (
 // until it is listed here and handled in instanceRowsStructurallyEqual.
 var instanceRowFieldClass = map[string]string{
 	"ID":                  "structural",
+	"Incarnation":         "structural",
+	"RuntimeGeneration":   "structural",
+	"StatusRevision":      "observation",
+	"LastStartedAt":       "structural",
+	"RuntimeBindings":     "structural",
 	"Title":               "structural",
 	"ProjectPath":         "structural",
 	"GroupPath":           "structural",
@@ -88,6 +93,10 @@ func mutateField(t *testing.T, v reflect.Value, f reflect.StructField) {
 		v.Set(reflect.ValueOf(v.Interface().(time.Time).Add(time.Hour)))
 	case f.Type == reflect.TypeOf(json.RawMessage(nil)):
 		v.Set(reflect.ValueOf(json.RawMessage(`{"k":"changed"}`)))
+	case f.Type == reflect.TypeOf(map[string]statedb.RuntimeBinding{}):
+		v.Set(reflect.ValueOf(map[string]statedb.RuntimeBinding{"claude": {Generation: 1}}))
+	case v.Kind() == reflect.Uint64:
+		v.SetUint(v.Uint() + 1)
 	case v.Kind() == reflect.String:
 		v.SetString(v.String() + "-changed")
 	case v.Kind() == reflect.Bool:

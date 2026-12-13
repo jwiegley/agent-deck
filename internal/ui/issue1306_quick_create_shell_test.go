@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // Regression for #1306: quick-create (N) on a shell session, on a group whose
@@ -18,6 +19,11 @@ import (
 // empty command (start the user's login shell).
 func TestRegression_Issue1306_QuickCreateShellSendsNoCommand(t *testing.T) {
 	skipIfNoTmuxBinaryUI(t)
+	// This Home has no storage. Do not inherit a closed profile database
+	// from another test when starting the disposable shell.
+	previousDB := statedb.GetGlobal()
+	statedb.SetGlobal(nil)
+	t.Cleanup(func() { statedb.SetGlobal(previousDB) })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	configDir := filepath.Join(home, ".config", "agent-deck")

@@ -225,7 +225,17 @@ func (i *Instance) mergeReloaded(loaded *Instance, mergeMetadata, mergeRuntime b
 		(incoming.Generation == current.Generation && incoming.StatusRevision < current.StatusRevision) {
 		return true
 	}
+	if !samePhysicalRuntime(current, incoming) || !current.LastStartedAt.Equal(incoming.LastStartedAt) {
+		i.lastErrorCheck = time.Time{}
+		i.lastIdleCheck = time.Time{}
+	}
 	i.adoptRuntimeStateLocked(incoming)
+	if i.tmuxSession != nil && loaded.tmuxSession != nil {
+		switch i.Status {
+		case StatusIdle, StatusRunning, StatusStarting, StatusWaiting:
+			i.tmuxSession.ReconcileAcknowledged(loaded.tmuxSession.IsAcknowledged(), current.Status != incoming.Status)
+		}
+	}
 	if loaded.LaunchedTool != "" {
 		i.LaunchedTool, i.PiSocketExported = loaded.LaunchedTool, loaded.PiSocketExported
 	}
@@ -258,7 +268,14 @@ func (i *Instance) mergeReloadedMetadataLocked(loaded *Instance) {
 	i.Wrapper = loaded.Wrapper
 	i.Tool = loaded.Tool
 	i.CreatedAt = loaded.CreatedAt
-	i.LastAccessedAt = loaded.LastAccessedAt
+	if loaded.LastAccessedAt.After(i.LastAccessedAt) {
+		i.LastAccessedAt = loaded.LastAccessedAt
+	}
+	i.applyObservedLastActivityLocked(loaded.lastActivityPersisted)
+	if loaded.hookLagPersisted.newerThan(i.hookLag) {
+		i.hookLag = loaded.hookLagPersisted
+		i.hookLagPersisted = loaded.hookLagPersisted
+	}
 	i.ArchivedAt = loaded.ArchivedAt
 	i.GeminiYoloMode = loaded.GeminiYoloMode
 	i.GeminiModel = loaded.GeminiModel

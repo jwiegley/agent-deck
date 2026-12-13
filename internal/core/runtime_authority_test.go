@@ -281,28 +281,28 @@ func TestSessionStartLostStateSaveIsAWarning(t *testing.T) {
 	const profile = "_core_start_lost_state_save"
 	inst := session.NewInstance("dies", t.TempDir())
 	seedStore(t, profile, nil, inst)
-	// Every snapshot save upserts the profile's groups; the status CAS
-	// writes none, so only the state save fails.
+	// A clean snapshot issues no writes. Dirty metadata in the start hook
+	// and reject only its save, not the status CAS.
 	storage, err := session.NewStorageWithProfile(profile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range []string{"INSERT", "UPDATE"} {
-		if _, err := storage.GetDB().DB().Exec(`CREATE TRIGGER core_test_fail_group_` + strings.ToLower(op) +
-			` BEFORE ` + op + ` ON groups BEGIN SELECT RAISE(ABORT, 'injected group write failure'); END`); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := storage.GetDB().DB().Exec(`CREATE TRIGGER core_test_fail_title
+		BEFORE UPDATE OF title ON instances WHEN NEW.title <> OLD.title
+		BEGIN SELECT RAISE(ABORT, 'injected title write failure'); END`); err != nil {
+		t.Fatal(err)
 	}
 	storage.Close()
 	setStartRuntimeHook(t, func(inst *session.Instance, message string) (statedb.RuntimeState, error) {
 		// No pane is spawned, so verification fails.
+		inst.Title = "renamed during start"
 		return inst.RuntimeState(), nil
 	})
 
 	res := testRegistry(t, Deps{}).Run(context.Background(), IDSessionStart, SessionStartIn{Profile: profile, Session: "dies", NoWait: true})
 	wantCode(t, res.Err, CodeSpawnFailed, "")
 	sf, ok := AsError(res.Err).Data.(*SpawnFailure)
-	if !ok || sf.SaveErr == nil || sf.StatusErr != nil || !strings.Contains(sf.SaveErr.Error(), "injected group write failure") {
+	if !ok || sf.SaveErr == nil || sf.StatusErr != nil || !strings.Contains(sf.SaveErr.Error(), "injected title write failure") {
 		t.Fatalf("spawn failure = %+v, want only a lost state save", AsError(res.Err).Data)
 	}
 	if want := []string{"failed to save session state: " + sf.SaveErr.Error()}; !slices.Equal(res.Warnings, want) {

@@ -365,10 +365,7 @@ func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.Ru
 
 	db := i.restartPersistenceDB()
 	if db != nil {
-		if err := db.ValidateInstanceIncarnation(i.ID, incarnation); err != nil {
-			return current, err
-		}
-		durable, found, err := db.ReadRuntimeState(i.ID)
+		durable, found, err := db.ReadOwnedRuntimeState(i.ID, incarnation)
 		if err != nil {
 			return current, err
 		}
@@ -400,12 +397,9 @@ func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.Ru
 
 	next := observed
 	next.Status = string(candidate)
-	if candidate == Status(observed.Status) {
+	if candidate == Status(observed.Status) || !persist {
 		if db != nil {
-			if err := db.ValidateInstanceIncarnation(i.ID, incarnation); err != nil {
-				return current, errors.Join(probeErr, err)
-			}
-			durable, found, err := db.ReadRuntimeState(i.ID)
+			durable, found, err := db.ReadOwnedRuntimeState(i.ID, incarnation)
 			if err != nil {
 				return current, errors.Join(probeErr, err)
 			}
@@ -418,8 +412,10 @@ func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.Ru
 				return winner, errors.Join(probeErr, conflictErr, reloadErr)
 			}
 		}
-		i.finalizeCommittedStatus(observed)
-		return observed, probeErr
+		if candidate == Status(observed.Status) {
+			i.finalizeCommittedStatus(observed)
+			return observed, probeErr
+		}
 	}
 
 	if db == nil || !persist {
