@@ -14,6 +14,7 @@ import (
 // carries the session's env prelude. It must keep the variable name and hide
 // the value.
 func TestLOC4_RespawnPaneLogRedactsEnvValues(t *testing.T) {
+	trackRuntimeGenerationEscalationsForTest(t)
 	binDir := t.TempDir()
 	fakeTmux := filepath.Join(binDir, "tmux")
 	// Every tmux call (the conditional respawn, the new pane's pid probe, …)

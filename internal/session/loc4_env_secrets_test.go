@@ -1,8 +1,6 @@
 package session
 
 import (
-	"bytes"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,16 +13,6 @@ import (
 // LOC-4: inline env values from config / `restart --env` must not appear in
 // the pane command line (argv of tmux, systemd-run and the pane's bash, visible
 // in ps) nor in restart/launch log lines.
-
-func loc4CaptureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	buf := &bytes.Buffer{}
-	h := slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	origSession, origMCP := sessionLog, mcpLog
-	sessionLog, mcpLog = slog.New(h), slog.New(h)
-	t.Cleanup(func() { sessionLog, mcpLog = origSession, origMCP })
-	return buf
-}
 
 // loc4RetireSpawnWatchers supersedes inst's spawn goroutines and waits for
 // them to return.
@@ -136,7 +124,7 @@ func TestLOC4_InvalidToolEnvKeyRejected(t *testing.T) {
 		"A=1; touch LOC4_PWNED; B": "x",
 		"GOOD_KEY":                 "ok",
 	})
-	buf := loc4CaptureLogs(t)
+	buf := captureDebugLog(t)
 	inst := &Instance{Tool: "loc4tool"}
 	got := inst.getToolInlineEnv()
 	if strings.Contains(got, "LOC4_PWNED") {
@@ -145,8 +133,8 @@ func TestLOC4_InvalidToolEnvKeyRejected(t *testing.T) {
 	if !strings.Contains(got, "export GOOD_KEY='ok'") {
 		t.Fatalf("valid key dropped: %s", got)
 	}
-	if !strings.Contains(buf.String(), "invalid_env_key_skipped") {
-		t.Errorf("invalid key was dropped silently; want a warning:\n%s", buf.String())
+	if !strings.Contains(buf(), "invalid_env_key_skipped") {
+		t.Errorf("invalid key was dropped silently; want a warning:\n%s", buf())
 	}
 }
 
@@ -179,9 +167,8 @@ func TestLOC4_RestartLogsAndArgvOmitEnvValues(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = inst.Kill() })
 
-	buf := loc4CaptureLogs(t)
-	// Registered after loc4CaptureLogs, so it runs first: the spawn goroutines
-	// are joined before the loggers are swapped back and TempDirs removed.
+	buf := captureDebugLog(t)
+	// Join spawn watchers before closing the log capture.
 	t.Cleanup(func() { loc4RetireSpawnWatchers(inst) })
 	const secret = "loc4-live-SECRET-token"
 	if err := inst.RestartWithEnv(map[string]string{
@@ -203,13 +190,11 @@ func TestLOC4_RestartLogsAndArgvOmitEnvValues(t *testing.T) {
 		t.Fatalf("restarted process did not receive the env value: got %q (err %v)", seen, err)
 	}
 
-	// The restart's spawn goroutines (fast-death watcher, ownership
-	// attribution) log into buf for the whole spawn window; buf is a plain
-	// bytes.Buffer, so reading it while they run is a data race.
+	// Finish the spawn window before checking the captured diagnostics.
 	loc4RetireSpawnWatchers(inst)
 	loc4RequireNoLiveSpawnWatchers(t, inst)
-	if strings.Contains(buf.String(), secret) {
-		t.Errorf("restart logs leaked the env value:\n%s", buf.String())
+	if strings.Contains(buf(), secret) {
+		t.Errorf("restart logs leaked the env value:\n%s", buf())
 	}
 	live := inst.GetTmuxSession()
 	if live == nil {
