@@ -1019,7 +1019,7 @@ func TestRuntimeLifecycle_HomeBindingObservationsRejectTransitionRaces(t *testin
 		}
 		observed := inst.CaptureRuntimeBindingObservation("claude")
 		inst.ApplyRuntimeState(statedb.RuntimeState{InstanceID: inst.ID, Generation: 2, Status: "running"})
-		_, err := getSessionContentWithLiveObservation(inst, observed, "stale-candidate")
+		_, err := getSessionContentWithLiveObservation(inst, observed, "stale-candidate", nil)
 		if !errors.Is(err, session.ErrRuntimeBindingObservationStale) {
 			t.Fatalf("live-content stale observation error = %v", err)
 		}

@@ -482,17 +482,6 @@ func extractCodexSessionIDFromLsofOutput(output []byte) string {
 	return ""
 }
 
-// Moved from instance_opencode.go: reachable only from tests.
-
-// setOpenCodeSession sets the session ID and stores it in tmux environment.
-func (i *Instance) setOpenCodeSession(sessionID string) {
-	i.mu.Lock()
-	i.setOpenCodeSessionLocked(sessionID)
-	tmuxSession := i.tmuxSession
-	i.mu.Unlock()
-	i.syncOpenCodeSessionEnvironment(tmuxSession, sessionID)
-}
-
 // Moved from instance_spawn_guard.go: reachable only from tests.
 
 // SpawnAttempt is a single-flight wrapper over the spawn lock and the

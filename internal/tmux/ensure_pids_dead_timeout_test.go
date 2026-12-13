@@ -142,10 +142,12 @@ func stubbedPaneTreeSession(t *testing.T, panePID int) *Session {
 
 	dir := t.TempDir()
 	writeFakeTmux(t, dir, fmt.Sprintf(`case "$*" in
-  *list-panes*) printf '%%s\n' %d ;;
+  *if-shell*) exit 0 ;;
+  *display-message*session_id*) printf '%%s\n' '$1|agentdeck-pane-tree-stall|%%1|%d' ;;
+  *list-panes*|*display-message*) printf '%%s\n' %d ;;
 esac
 exit 0
-`, panePID))
+`, panePID, panePID))
 	if err := os.WriteFile(filepath.Join(dir, "pgrep"),
 		[]byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatalf("write blocking pgrep: %v", err)
@@ -206,7 +208,7 @@ func TestKillAndWait_ReportsIncompleteTreeDiscovery(t *testing.T) {
 func TestKillAndWait_LogsFailedInitialDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	writeFakeTmux(t, dir, `case "$*" in
-  *list-panes*) echo "can't find session" >&2; exit 1 ;;
+  *display-message*|*has-session*) echo "can't find session: agentdeck-discovery-failed" >&2; exit 1 ;;
 esac
 exit 0
 `)

@@ -369,7 +369,7 @@ func (i *Instance) WaitForClaudeSession(maxWait time.Duration) string {
 		if sessionID := i.GetSessionIDFromTmux(); sessionID != "" {
 			if err := i.PublishRuntimeBindingObservation(observation, sessionID, time.Now()); err == nil {
 				// #1815: own pane env is a weak vouch, after durable acceptance.
-				i.noteClaudeSessionIDFromOwnPane()
+				i.noteClaudeSessionIDValueFromOwnPane(sessionID)
 				return sessionID
 			}
 		}

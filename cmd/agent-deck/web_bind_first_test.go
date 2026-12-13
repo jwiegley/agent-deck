@@ -62,7 +62,7 @@ func bindFirstHome(t *testing.T) (home string, env []string) {
 		}
 		env = append(env, kv)
 	}
-	env = append(env, "HOME="+home, "TERM=xterm-256color", "AGENTDECK_SKIP_UPDATE_CHECK=1")
+	env = append(env, "HOME="+home, "TMUX_TMPDIR="+os.Getenv("TMUX_TMPDIR"), "TERM=xterm-256color", "AGENTDECK_SKIP_UPDATE_CHECK=1")
 	return home, env
 }
 
