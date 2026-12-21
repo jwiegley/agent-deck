@@ -348,8 +348,8 @@ func RevalidateRuntimeCandidate(candidate RuntimeCandidate) (RuntimeCandidate, e
 // exactly sessionName answers has-session. It is probeSessionExistence with an
 // "=" target, which disables tmux's prefix and pattern matching, so a
 // similarly named neighbour never answers for it. The answer is tri-state:
-// (true, nil) is presence, (false, nil) is absence proved by tmux's canonical
-// missing-session or no-server answer, and a non-nil error is indeterminate.
+// (true, nil) is presence, (false, nil) is proven absence (including a
+// corroborated empty server), and a non-nil error is indeterminate.
 // A missing socket file is indeterminate too (see isMissingTmuxSocketResult).
 func ProbeExactSession(socketName, sessionName string) (bool, error) {
 	if sessionName == "" {

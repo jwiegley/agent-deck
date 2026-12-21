@@ -226,10 +226,7 @@ func (s *Session) KillAndWait() error {
 	}
 	if identityErr != nil {
 		captureErr := fmt.Errorf("tmux: capture process identities before kill: %w", identityErr)
-		probeTarget := s.Name
-		if target.SessionID != "" {
-			probeTarget = target.SessionID
-		}
+		probeTarget := target.probeTarget(s.Name)
 		if absent, resolvedErr := sessionAbsentAfterFailure(s.SocketName, probeTarget, captureErr); absent {
 			return nil
 		} else {

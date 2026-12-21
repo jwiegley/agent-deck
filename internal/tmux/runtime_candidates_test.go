@@ -368,6 +368,9 @@ func TestRuntimeLifecycle_SelectedRuntimeSessionExistsClassifiesExactProbe(t *te
 		{name: "no sessions", stderr: "no sessions", exit: 1},
 		{name: "no socket file", stderr: "error connecting to /tmp/tmux-501/isolated (No such file or directory)", exit: 1, wantExactErr: true},
 		{name: "another session missing", stderr: "can't find session: ad-golden", exit: 1, wantErr: true, wantExactErr: true},
+		{name: "wrong case", stderr: "can't find session: AD-GOLDEN-SESS-SHELL", exit: 1, wantErr: true, wantExactErr: true},
+		{name: "unexpected exit", stderr: "no current target", exit: 42, wantErr: true, wantExactErr: true},
+		{name: "mixed diagnostic", stderr: "no current target: permission denied", exit: 1, wantErr: true, wantExactErr: true},
 		{name: "permission", stderr: "error connecting to /tmp/tmux-501/isolated (Permission denied)", exit: 1, wantErr: true, wantExactErr: true},
 		{name: "protocol", stderr: "protocol version mismatch", exit: 1, wantErr: true, wantExactErr: true},
 	}

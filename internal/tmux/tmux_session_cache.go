@@ -372,9 +372,8 @@ func isMissingTmuxSocketResult(err error) bool {
 	if !errors.As(err, &exitErr) {
 		return false
 	}
-	stderr := strings.ToLower(string(exitErr.Stderr))
-	return strings.Contains(stderr, "error connecting to ") &&
-		strings.Contains(stderr, "(no such file or directory)")
+	_, missing, ok := parseNoServerStderr(string(exitErr.Stderr))
+	return ok && missing
 }
 
 // sessionExistsOnSocketCached answers "is <name> live on <socketName>?" from

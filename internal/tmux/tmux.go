@@ -1627,12 +1627,8 @@ func (s *Session) killAfterStartFailure(startErr error) error {
 //
 // The `=` target prefix makes tmux match the name exactly instead of by
 // prefix, so a sibling named like this session plus a suffix cannot answer
-// for it. A completed client proves absence only with tmux's canonical
-// answer that this exact session or the server is missing
-// (isCanonicalMissingSessionResult, as for probeSessionExistence). Other
-// failures are indeterminate and reported as errors, never as either verdict:
-// a probe that timed out, was refused by a protocol-mismatched server, never
-// produced a completed tmux client, or completed with any other diagnostic.
+// for it. See probeSessionExistence for the uncached absence contract:
+// neither a client failure nor an ambiguous reply establishes absence.
 // Callers deciding whether a session's process tree may be treated as absent
 // (#1873) depend on that distinction.
 func (s *Session) ProbeExists() (bool, error) {
@@ -1644,28 +1640,7 @@ func (s *Session) ProbeExists() (bool, error) {
 // server): an exact-name, uncached has-session whose false is proven absence
 // and whose error is indeterminate.
 func ProbeSessionOnSocket(socketName, name string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), hasSessionProbeTimeout)
-	defer cancel()
-	_, err := commandOutput(tmuxExecContext(ctx, socketName, "has-session", "-t", "="+name))
-	if err == nil {
-		return true, nil
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return false, fmt.Errorf("tmux has-session probe for %q timed out after %s", name, hasSessionProbeTimeout)
-	}
-	if socketHasProtocolMismatch(socketName) {
-		return false, fmt.Errorf("tmux client/server protocol version mismatch on socket %q", socketName)
-	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || !exitErr.Exited() {
-		return false, fmt.Errorf("tmux has-session probe for %q did not complete: %w", name, err)
-	}
-	stderr := strings.TrimSpace(string(exitErr.Stderr))
-	noteNoServerStderr(socketName, stderr)
-	if isCanonicalMissingSessionResult(err, name) {
-		return false, nil
-	}
-	return false, fmt.Errorf("tmux has-session probe for %q was inconclusive: %w", name, err)
+	return ProbeExactSession(socketName, name)
 }
 
 func tmuxSessionMissing(stderr string) bool {
@@ -2097,7 +2072,7 @@ func captureStableSessionProcessTree(session *Session) (stableSessionTarget, []P
 		return stableSessionTarget{}, nil, fmt.Errorf("tmux: invalid session target")
 	}
 	out, err := session.runBoundedOutput(
-		"display-message", "-t", session.Name+":", "-p",
+		"display-message", "-t", exactSessionTarget(session.Name), "-p",
 		tmuxFmt("#{session_id}", "#{session_name}", "#{pane_id}", runtimePanePIDFormat),
 	)
 	if err != nil {
@@ -2202,38 +2177,80 @@ const (
 	sessionExistenceAbsent
 )
 
-// probeSessionExistence is deliberately tri-state. Only tmux's canonical
-// no-session/no-server answers prove absence; launch, permission, socket,
-// protocol, and timeout failures remain indeterminate. An exact-name target
-// ("=name", see ProbeExactSession) is accepted: tmux names the session it
-// cannot find without the "=".
+// probeSessionExistence is the uncached authority for exact names (=name)
+// and immutable session IDs ($id). Only a successful has-session proves
+// presence. A completed canonical miss proves absence. On an empty server
+// with exit-empty off, tmux 3.8 instead says "no current target": a target
+// resolution failure, not proof that any particular name is absent.
 func probeSessionExistence(socketName, target string) (sessionExistence, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), hasSessionProbeTimeout)
 	defer cancel()
-	_, err := tmuxExecContext(ctx, socketName, "has-session", "-t", target).Output()
+	probe := tmuxExecContext(ctx, socketName, "has-session", "-t", target)
+	path := resolveTmuxSocketPath(os.Getenv, os.Getuid(), socketName, probe.Args[1:])
+	before := socketFile(path)
+	out, err := commandOutput(probe)
 	if err == nil {
 		return sessionExistencePresent, nil
 	}
 	if ctx.Err() != nil {
 		return sessionExistenceIndeterminate, annotateDeadline(ctx.Err(), err)
 	}
-	if isCanonicalMissingSessionResult(err, strings.TrimPrefix(target, "=")) {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !exit.Exited() {
+		return sessionExistenceIndeterminate, fmt.Errorf("has-session did not complete: %w", err)
+	}
+	if exit.ExitCode() != 1 || len(out) != 0 {
+		return sessionExistenceIndeterminate, fmt.Errorf("unexpected has-session result: %v", err)
+	}
+	stderr := strings.TrimSuffix(string(exit.Stderr), "\n")
+	if isCanonicalMissingSessionResult(stderr, strings.TrimPrefix(target, "=")) {
+		noteNoServerStderr(socketName, stderr)
 		return sessionExistenceAbsent, nil
 	}
-	return sessionExistenceIndeterminate, err
+	if stderr != "no current target" {
+		return sessionExistenceIndeterminate, err
+	}
+
+	// Reuse the original deadline, binary, environment and socket selector.
+	// Never consult the activity cache or the ownership-filtered inventory:
+	// even one unstamped session contradicts an empty-server explanation.
+	// Ask the same client for the server's socket path after the listing.
+	// This trailer distinguishes an empty inventory from a silent client
+	// or a wrapper that sent list-sessions to another server.
+	list := tmuxExecContext(ctx, socketName, "list-sessions", "-F", "#{session_id}",
+		";", "display-message", "-p", "#{socket_path}")
+	list.Env = probe.Env
+	if before == nil || list.Path != probe.Path {
+		return sessionExistenceIndeterminate, errors.New("cannot confirm tmux socket identity")
+	}
+	// Capture stderr separately: a secondary ENOENT must not appear as
+	// the initial missing-socket exception in SelectedRuntimeSessionExists.
+	var diagnostics strings.Builder
+	list.Stderr = &diagnostics
+	inventory, listErr := commandOutput(list)
+	if listErr != nil {
+		return sessionExistenceIndeterminate, fmt.Errorf("confirm empty tmux server: %w", annotateDeadline(ctx.Err(), listErr))
+	}
+	reported := strings.TrimSuffix(string(inventory), "\n")
+	if diagnostics.Len() != 0 || !filepath.IsAbs(reported) || strings.ContainsAny(reported, "\r\n") ||
+		!sameSocketFile(path, before) || (reported != path && !sameSocketFile(reported, before)) {
+		return sessionExistenceIndeterminate, errors.New("tmux inventory did not confirm the same empty server")
+	}
+	return sessionExistenceAbsent, nil
 }
 
-func isCanonicalMissingSessionResult(err error, target string) bool {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return false
+func isCanonicalMissingSessionResult(stderr, target string) bool {
+	_, missingFile, noServer := parseNoServerStderr(stderr)
+	return stderr == "can't find session: "+target || stderr == "no sessions" || (noServer && !missingFile)
+}
+
+// Prefer the immutable ID. If capture failed before it was known, never
+// let a prefix match answer for the missing session.
+func (target stableSessionTarget) probeTarget(name string) string {
+	if target.SessionID != "" {
+		return target.SessionID
 	}
-	stderr := strings.TrimSpace(strings.ToLower(string(exitErr.Stderr)))
-	missingPrefix := "can't find session:"
-	if strings.HasPrefix(stderr, missingPrefix) {
-		return strings.TrimSpace(strings.TrimPrefix(stderr, missingPrefix)) == strings.ToLower(target)
-	}
-	return stderr == "no sessions" || strings.HasPrefix(stderr, "no server running on ")
+	return "=" + name
 }
 
 // sessionAbsentAfterFailure preserves primary as the returned cause unless an
@@ -2268,10 +2285,7 @@ func (s *Session) Kill() error {
 	target, oldIdentities, identityErr := captureStableSessionProcessTreeFn(s)
 	if identityErr != nil {
 		captureErr := fmt.Errorf("tmux: capture process identities before kill: %w", identityErr)
-		probeTarget := s.Name
-		if target.SessionID != "" {
-			probeTarget = target.SessionID
-		}
+		probeTarget := target.probeTarget(s.Name)
 		if absent, resolvedErr := sessionAbsentAfterFailure(s.SocketName, probeTarget, captureErr); absent {
 			return nil
 		} else {
@@ -2623,10 +2637,7 @@ func (s *Session) RespawnPane(command string) error {
 	target, oldIdentities, identityErr := captureStableSessionProcessTreeFn(s)
 	if identityErr != nil {
 		captureErr := fmt.Errorf("tmux: capture process identities before respawn: %w", identityErr)
-		probeTarget := s.Name
-		if target.SessionID != "" {
-			probeTarget = target.SessionID
-		}
+		probeTarget := target.probeTarget(s.Name)
 		if absent, resolvedErr := sessionAbsentAfterFailure(s.SocketName, probeTarget, captureErr); absent {
 			return fmt.Errorf("session does not exist: %s", s.Name)
 		} else {
