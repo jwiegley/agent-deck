@@ -169,7 +169,7 @@ func TestRuntimeLifecycle_PhysicalEntrypointRoutingContract(t *testing.T) {
 		{"CLI spawn failure", "cmd/agent-deck/session_lifecycle_cmd.go", "failSpawnVerification", []string{"PersistSpawnFailureStatus"}},
 		{"spawn failure verdict", "internal/session/status_authority.go", "PersistSpawnFailureStatus", []string{"ReconcileRuntime", "PersistSelectedStatus"}},
 		{"CLI queued recovery", "cmd/agent-deck/session_lifecycle_cmd.go", "drainGroupQueue", []string{"StartQueued"}},
-		{"queued start", "internal/session/queued_start.go", "StartQueued", []string{"TakeQueued", "queuedSpawn", "ConsumePhysicalRuntimeResult", "PersistSelectedStatus"}},
+		{"queued start", "internal/session/queued_start.go", "StartQueued", []string{"TakeQueuedWithArchive", "queuedSpawn", "ConsumePhysicalRuntimeResult", "PersistSelectedStatus"}},
 		{"queued start seam", "internal/session/queued_start.go", "spawnQueuedRuntime", []string{"StartRuntime", "StartWithMessageRuntime"}},
 		{"core start seam", "internal/core/runtime_authority.go", "startRuntime", []string{"StartRuntime", "StartWithMessageRuntime"}},
 		{"core restart seam", "internal/core/runtime_authority.go", "restartRuntime", []string{"RestartWithEnvRuntime"}},
