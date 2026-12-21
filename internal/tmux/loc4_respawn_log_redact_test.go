@@ -14,7 +14,8 @@ import (
 // respawn_pane_executing debug line records the full respawn argv, which
 // carries the session's env prelude. It must keep the variable name and hide
 // the value.
-func TestLOC4_RespawnPaneLogRedactsEnvValues(t *testing.T) {
+func setupRespawnLogTest(t *testing.T) string {
+	t.Helper()
 	trackRuntimeGenerationEscalationsForTest(t)
 	binDir := t.TempDir()
 	fakeTmux := filepath.Join(binDir, "tmux")
@@ -34,6 +35,11 @@ func TestLOC4_RespawnPaneLogRedactsEnvValues(t *testing.T) {
 		return stableSessionTargetForTest(s.Name, s.SocketName), nil, nil
 	}
 	t.Cleanup(func() { captureStableSessionProcessTreeFn = oldCapture })
+	return binDir
+}
+
+func TestLOC4_RespawnPaneLogRedactsEnvValues(t *testing.T) {
+	setupRespawnLogTest(t)
 
 	buf := &bytes.Buffer{}
 	orig := mcpLog
@@ -61,11 +67,7 @@ func TestLOC4_RespawnPaneLogRedactsEnvValues(t *testing.T) {
 // A diagnostic override bypasses command redaction. Its final value must
 // still be safe to display after a JSON reader decodes the argv array.
 func TestRespawnLogSanitizesDiagnosticCommand(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := setupRespawnLogTest(t)
 	buf := &bytes.Buffer{}
 	orig := mcpLog
 	mcpLog = slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -79,11 +81,15 @@ func TestRespawnLogSanitizesDiagnosticCommand(t *testing.T) {
 		if !strings.Contains(line, "respawn_pane_executing") {
 			continue
 		}
-		var rec struct{ Args []string }
+		var rec struct{ Args [][]string }
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatal(err)
 		}
-		if len(rec.Args) == 0 || rec.Args[len(rec.Args)-1] != `one\r\ntwo` {
+		if len(rec.Args) == 0 {
+			t.Fatal("missing respawn mutations")
+		}
+		argv := rec.Args[len(rec.Args)-1]
+		if len(argv) == 0 || argv[0] != "respawn-pane" || argv[len(argv)-1] != `one\r\ntwo` {
 			t.Errorf("diagnostic argv = %q, want escaped line breaks", rec.Args)
 		}
 		return

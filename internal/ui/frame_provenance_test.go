@@ -539,9 +539,17 @@ func provWriteStore(t *testing.T, tool string, status session.Status, seeded map
 		t.Fatalf("storage: %v", err)
 	}
 	// 1. a fully populated pair of sessions, saved the normal way
+	hv := func(k string) string { seeded[k] = true; return "[[" + k + "]]" + provP + "E" }
 	mem := provBuild(t, tool, status, true, map[string]bool{})
 	for _, i := range mem.insts {
 		i.GroupPath = "grp" // one plain group; made hostile below
+		// Runtime bindings, not the legacy JSON below, supply these fields.
+		// Keep the hostile store markers unique to each conversation owner.
+		i.ClaudeSessionID = hv("claude_session_id") + i.ID
+		i.CodexSessionID = hv("codex_session_id") + i.ID
+		i.GeminiSessionID = hv("gemini_session_id") + i.ID
+		i.OpenCodeSessionID = hv("opencode_session_id") + i.ID
+		i.CopilotSessionID = hv("copilot_session_id") + i.ID
 	}
 	tree := session.NewGroupTree(mem.insts)
 	if err := storage.SaveWithGroups(mem.insts, tree); err != nil {
@@ -549,7 +557,6 @@ func provWriteStore(t *testing.T, tool string, status session.Status, seeded map
 	}
 	// 2. overwrite every text column and every JSON string in the store itself
 	db := storage.GetDB().DB()
-	hv := func(k string) string { seeded[k] = true; return "[[" + k + "]]" + provP + "E" }
 	gp := "g" + provP + "gp"
 	// Every text column but the key, the typed ones the screens branch on
 	// and the two set below; tool only when the deck has no valid tool.

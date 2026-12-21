@@ -21,6 +21,7 @@ func TestCompleteFork_SandboxedClaudeExcludesHostWrapper(t *testing.T) {
 	source.ClaudeSessionID = "aaaabbbb-cccc-4000-8000-111122223333"
 	source.ClaudeDetectedAt = time.Now()
 	deps := defaultForkInstanceDeps()
+	deps.startRuntime = nil
 	deps.startInstance = func(*session.Instance) error { return nil } // no tmux
 	for _, opts := range []*session.ClaudeOptions{nil, {WorkDir: t.TempDir()}} {
 		var before session.ClaudeOptions
@@ -53,6 +54,7 @@ func TestCompleteFork_SandboxedNonManagedBuildsAsOnMain(t *testing.T) {
 	session.ClearUserConfigCache()
 	t.Cleanup(session.ClearUserConfigCache)
 	deps := defaultForkInstanceDeps()
+	deps.startRuntime = nil
 	deps.startInstance = func(*session.Instance) error { return nil } // no tmux
 	for _, command := range []string{"", "wrap-claude --gateway A", "bin/wrap-claude", "wrap-claude"} {
 		source := session.NewInstanceWithTool("source", t.TempDir(), "claude")
