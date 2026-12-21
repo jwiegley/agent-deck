@@ -145,25 +145,19 @@ func TestSuccessMessagesAreNotWarnings(t *testing.T) {
 			return sendOutputResultMsg{sourceTitle: "a1", targetTitle: "a2", lineCount: 1}
 		}, "Sent 1 line from 'a1' to 'a2'"},
 		{"closed", func(h *Home) tea.Msg { return sessionClosedMsg{sessionID: h.instances[0].ID} }, "closed 'a1'"},
-		{"archived", func(h *Home) tea.Msg { return sessionArchivedMsg{sessionID: h.instances[0].ID} }, "archived 'a1'"},
-		{"unarchived", func(h *Home) tea.Msg { return sessionUnarchivedMsg{sessionID: h.instances[0].ID} }, "unarchived 'a1'"},
+		{"archived", func(h *Home) tea.Msg {
+			inst := h.instances[0]
+			return sessionArchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation(), runtime: inst.RuntimeState(), archivedAt: time.Now()}
+		}, "archived 'a1'"},
+		{"unarchived", func(h *Home) tea.Msg {
+			inst := h.instances[0]
+			return sessionUnarchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation()}
+		}, "unarchived 'a1'"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := footerFeedbackHome(t, "a1")
-			msg := tc.msg(h)
-			if tc.name == "archived" || tc.name == "unarchived" {
-				inst := h.instances[0]
-				if _, err := h.storage.InsertSessionIfAbsent(inst); err != nil {
-					t.Fatal(err)
-				}
-				if tc.name == "archived" {
-					msg = sessionArchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation(), runtime: inst.RuntimeState(), archivedAt: time.Now()}
-				} else {
-					msg = sessionUnarchivedMsg{sessionID: inst.ID, incarnation: inst.PersistenceIncarnation()}
-				}
-			}
-			model, _ := h.Update(msg)
+			model, _ := h.Update(tc.msg(h))
 			h = model.(*Home)
 			if h.err == nil || !strings.Contains(h.err.Error(), tc.want) {
 				t.Fatalf("footer = %v, want %q", h.err, tc.want)

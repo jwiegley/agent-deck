@@ -2082,7 +2082,7 @@ func sendTargetInactive(s session.Status) bool {
 // returns no content.
 func getSessionContent(inst *session.Instance, peers []*session.Instance) (string, error) {
 
-	if session.IsClaudeCompatible(inst.Tool) {
+	if session.IsClaudeCompatible(inst.GetToolThreadSafe()) {
 		observed := inst.CaptureRuntimeBindingObservation("claude")
 		live := inst.GetSessionIDFromTmux()
 		return getSessionContentWithLiveObservation(inst, observed, live, peers)
@@ -2106,7 +2106,7 @@ func getSessionContentWithLiveObservation(
 ) (string, error) {
 	// This runs on a command goroutine while the status worker rebinds the
 	// id under the instance's lock, so read and write it through the lock.
-	if session.IsClaudeCompatible(inst.Tool) && liveClaudeID != "" {
+	if session.IsClaudeCompatible(inst.GetToolThreadSafe()) && liveClaudeID != "" {
 		if err := inst.PublishRuntimeBindingObservation(observed, liveClaudeID, time.Now()); err != nil {
 			return "", fmt.Errorf("refresh live Claude session binding: %w", err)
 		}

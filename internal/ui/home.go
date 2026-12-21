@@ -3525,7 +3525,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.cachedStatusCounts.valid.Store(false)
 			h.invalidatePreviewCache(msg.sessionID)
 			h.rebuildFlatItems()
-			h.setNotice("archived '%s' (^ to view)", inst.Title)
+			h.setNotice("archived '%s' (^ to view)", h.sessionTitle(inst))
 		}
 		return h, nil
 
@@ -3537,7 +3537,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if inst := h.getInstanceByID(msg.sessionID); inst != nil && inst.MatchesPersistenceIncarnation(msg.incarnation) {
 			inst.SetArchivedAtThreadSafe(time.Time{})
 			h.rebuildFlatItems()
-			h.setNotice("unarchived '%s'", inst.Title)
+			h.setNotice("unarchived '%s'", h.sessionTitle(inst))
 		}
 		return h, nil
 
