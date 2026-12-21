@@ -58,7 +58,9 @@ func newFocusE2E(t *testing.T) *focusE2E {
 		}
 		e.env = append(e.env, kv)
 	}
-	e.env = append(e.env, "HOME="+e.home, "TERM=xterm-256color", "AGENTDECK_SKIP_UPDATE_CHECK=1")
+	// Runtime inventory probes the default socket as well as the named one.
+	// Use TestMain's private socket directory for both the CLI and its viewers.
+	e.env = append(e.env, "HOME="+e.home, "TERM=xterm-256color", "AGENTDECK_SKIP_UPDATE_CHECK=1", "TMUX_TMPDIR="+os.Getenv("TMUX_TMPDIR"))
 	return e
 }
 
@@ -91,7 +93,7 @@ func (e *focusE2E) tmux(args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-L", e.socket}, args...)...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + e.home}
+	cmd.Env = e.env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		e.t.Fatalf("tmux %v: %v %s", args, err, out)
@@ -128,7 +130,7 @@ func (e *focusE2E) session(title string) focusE2ESession {
 func (e *focusE2E) attach(s focusE2ESession) (int, *os.File) {
 	e.t.Helper()
 	cmd := exec.Command("tmux", "-u", "-L", e.socket, "attach-session", "-t", s.tmux)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + e.home, "TERM=xterm-256color"}
+	cmd.Env = e.env
 	p, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 100, Rows: 30})
 	if err != nil {
 		e.t.Fatalf("attach: %v", err)
