@@ -1210,6 +1210,11 @@ fallbackRecreate:
 	}
 
 	// Fallback: recreate tmux session (for dead sessions or unknown ID)
+	if transition.fresh {
+		// A cold load must not rebind the predecessor's conversation from
+		// its last hook. Clear it after teardown, before the new pane writes.
+		i.ClearHookStatus()
+	}
 	i.recreateTmuxSession()
 
 	// Prepare scratch CLAUDE_CONFIG_DIR for non-conductor claude workers
