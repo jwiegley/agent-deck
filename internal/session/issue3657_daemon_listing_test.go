@@ -1,12 +1,15 @@
 package session
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // countingTmuxOnPath puts a tmux wrapper first on PATH that logs each argv
@@ -47,7 +50,9 @@ func TestDaemonPassListsTmuxOnce(t *testing.T) {
 	// Only the listings are under test: keep per-session status probes out.
 	original := updateInstanceStatus.Load()
 	t.Cleanup(func() { updateInstanceStatus.Store(original) })
-	updateInstanceStatus.Store(statusProbeFunc(func(*Instance) error { return nil }))
+	updateInstanceStatus.Store(statusProbeFunc(func(_ context.Context, _ *Instance, observed statedb.RuntimeState, _ string) (statedb.RuntimeState, error) {
+		return observed, nil
+	}))
 
 	argv := countingTmuxOnPath(t)
 	fleetWide := func(lines []string) int {

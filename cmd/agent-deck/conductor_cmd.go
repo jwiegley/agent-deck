@@ -1111,6 +1111,20 @@ func handleConductorTeardown(_ string, args []string) {
 		}
 		conductor.HeartbeatEnabled = false
 	}
+	finish := func(meta session.ConductorMeta) {
+		disableHeartbeat(&meta)
+		if *removeAll {
+			if err := session.TeardownConductor(meta.Name); err != nil {
+				abort(meta, fmt.Sprintf("failed to remove dir for %s: %v", meta.Name, err))
+				return
+			}
+			if !*jsonOutput {
+				fmt.Printf("  [ok] Removed directory for %s\n", meta.Name)
+			}
+		}
+
+		removed = append(removed, meta.Name)
+	}
 conductorLoop:
 	for _, meta := range targets {
 		sessionTitle := session.ConductorSessionTitle(meta.Name)
@@ -1118,17 +1132,14 @@ conductorLoop:
 			fmt.Printf("Stopping conductor: %s (profile: %s)\n", meta.Name, meta.Profile)
 		}
 
-		// Resolve and mutate every matching runtime before touching its heartbeat
-		// or directory. Each action captures and revalidates its physical identity.
-		//
-		// Upstream disabled the heartbeat even when the profile could not be
-		// opened or loaded. Here the heartbeat stays on: the conductor was neither
-		// observed nor stopped and may still be running, possibly under a
-		// generation this process cannot see, and the heartbeat only nudges a
-		// session it reads as idle or waiting from that same store. The failed
-		// exit tells the caller, and a rerun once the store opens performs the
-		// whole ordered teardown.
-		storage, err := session.NewStorageWithProfile(meta.Profile)
+		// A removed profile has no runtime to stop. Other open or load
+		// failures leave the heartbeat intact until we can validate and
+		// stop every matching physical runtime.
+		storage, err := session.OpenStorage(meta.Profile, session.ExistingProfileOnly)
+		if errors.Is(err, session.ErrUnknownProfile) {
+			finish(meta)
+			continue
+		}
 		if err != nil {
 			abort(meta, fmt.Sprintf("failed to open profile %s: %v", meta.Profile, err))
 			continue
@@ -1219,18 +1230,7 @@ conductorLoop:
 
 		// Heartbeat and directory teardown are downstream of the conditional
 		// runtime action, so a stale generation cannot remove either one.
-		disableHeartbeat(&meta)
-		if *removeAll {
-			if err := session.TeardownConductor(meta.Name); err != nil {
-				abort(meta, fmt.Sprintf("failed to remove dir for %s: %v", meta.Name, err))
-				continue
-			}
-			if !*jsonOutput {
-				fmt.Printf("  [ok] Removed directory for %s\n", meta.Name)
-			}
-		}
-
-		removed = append(removed, meta.Name)
+		finish(meta)
 	}
 
 	// Clean up shared files if removing all

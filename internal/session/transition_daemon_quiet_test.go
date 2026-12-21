@@ -1,11 +1,13 @@
 package session
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
@@ -83,9 +85,9 @@ func TestDaemonQuietProbeGuards(t *testing.T) {
 	original := updateInstanceStatus.Load()
 	t.Cleanup(func() { updateInstanceStatus.Store(original) })
 	var inherited tmux.Substate
-	updateInstanceStatus.Store(statusProbeFunc(func(sample *Instance) error {
+	updateInstanceStatus.Store(statusProbeFunc(func(_ context.Context, sample *Instance, observed statedb.RuntimeState, _ string) (statedb.RuntimeState, error) {
 		inherited = sample.CachedSubstate()
-		return nil
+		return observed, nil
 	}))
 	for _, name := range []string{"unchanged", "zero activity", "recent activity", "missing pane", "dead pane", "title", "command", "received at", "sequence", "generation", "pi run"} {
 		t.Run(name, func(t *testing.T) {

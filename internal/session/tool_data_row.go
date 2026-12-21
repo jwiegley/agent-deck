@@ -38,6 +38,8 @@ type rowToolData struct {
 	SubcommandPassthrough   bool                    `json:"subcommand_passthrough"`
 	TrackCommandExit        bool                    `json:"track_command_exit"`
 	statedb.RuntimeLaunchRecord
+	ForkedFrom                string          `json:"forked_from"`
+	AntigravityAccount        bool            `json:"antigravity_account"`
 	IdentityInjectionDisabled bool            `json:"identity_injection_disabled"`
 	ConductorName             string          `json:"conductor_name"`
 	ReportsTo                 string          `json:"reports_to"`
@@ -117,6 +119,7 @@ func instanceDataFromRow(r *statedb.InstanceRow) *InstanceData {
 	d.StatusRevision = r.StatusRevision
 	d.RuntimeBindings = r.RuntimeBindings
 	d.ClaudeSessionID, d.ClaudeDetectedAt = runtimeBindingValue(r.RuntimeBindings, "claude")
+	d.Command = normalizeLegacyBakedClaudeCommand(d.Tool, d.Command, d.ClaudeSessionID)
 	d.CopilotSessionID, d.CopilotDetectedAt = runtimeBindingValue(r.RuntimeBindings, "copilot")
 	d.CodexSessionID, d.CodexDetectedAt = runtimeBindingValue(r.RuntimeBindings, "codex")
 	d.GeminiSessionID, d.GeminiDetectedAt = runtimeBindingValue(r.RuntimeBindings, "gemini")

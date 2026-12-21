@@ -565,6 +565,22 @@ The v1.16.34 rebase (dab9e0a2) removed upstream's twelve Defect 317 (#2850) stop
 
 Add one CLI- or core-level test that stops a stored, started session through its real stop path while another writer races a WriteStatusIfVersion sample (error, or running for a dead pane) into the kill window, and requires stopped. internal/session/stop_status.go (BeforeStopKill, WriteStoppedAfterKill, StopAfterKillHook) is kept from upstream with no production caller; only defect317_stop_spawn_guard_test.go and the #2853 emulation use it. Raised by review round 1 of the v1.16.34 rebase (optional there).
 
+* DOING [#C] Reconcile v1.16.46 with signed fork runtime ownership
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-bs9
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-21 Mon 13:17]
+:MODIFIED: [2026-12-21 Mon 13:17]
+:CREATED_BY: johnw
+:SOURCE_REPO: agent-deck-upgrade-v1.16.46
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck/.worktrees/agent-deck-upgrade-v1.16.46
+:ORIGINAL_SIZE: 0
+:END:
+
+Preserve fork behavior and upstream fixes on the release tag, verify and publish according to the approved goal.
+
 * TODO [#D] Docs name only Telegram and Slack as conductor channels in places
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17

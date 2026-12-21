@@ -50,9 +50,9 @@ type loadSessionsMsg struct {
 	initialPreviewErr     error
 	initialPreviewFetched bool
 	initialTriggers       *triggersPolledMsg
-	reloadVersion     uint64       // request token; stale completions are ignored
-	deleteSeqCeiling  uint64       // newest live-delete token that existed before this DB snapshot
-	reconcileWarnings []string
+	reloadVersion         uint64 // request token; stale completions are ignored
+	deleteSeqCeiling      uint64 // newest live-delete token that existed before this DB snapshot
+	reconcileWarnings     []string
 }
 
 type sessionCreatedMsg struct {

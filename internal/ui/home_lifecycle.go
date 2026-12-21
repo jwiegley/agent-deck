@@ -356,17 +356,20 @@ func (h *Home) removeSession(inst *session.Instance) tea.Cmd {
 // Emits one sessionDeletedMsg per removed session; Update is idempotent
 // on repeated deletedIDs.
 func (h *Home) bulkRemoveErrored() tea.Cmd {
-	h.instancesMu.RLock()
+	insts := h.snapshotInstances()
 	type removal struct {
 		inst      *session.Instance
 		selection session.RuntimeSelection
 		prev      undoPrevState
 	}
-	removals := make([]removal, 0, len(h.instances))
-	for _, inst := range h.instances {
+	removals := make([]removal, 0, len(insts))
+	for _, inst := range insts {
+		if inst == nil {
+			continue
+		}
 		// pin-protects-from-stop: pinned errored sessions are left alone in
 		// bulk removal; an explicit Shift+D on the session still works.
-		if inst.Status == session.StatusError && inst.Pin == session.PinNone {
+		if f := h.actionFields(inst); f.Status == session.StatusError && f.Pin == session.PinNone {
 			selection := inst.CaptureRuntimeSelection()
 			prev := captureUndoState(inst)
 			prev.status = session.Status(selection.State.Status)

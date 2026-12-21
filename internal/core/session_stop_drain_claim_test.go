@@ -118,10 +118,10 @@ func TestDrainGroupQueueArchivedAfterLoad(t *testing.T) {
 		}
 		return nil
 	}))
-	if got := drainGroupQueue(context.Background(), storage, "serial", first, groups); got == nil || got.ID != newer.ID {
+	if got, _ := drainGroupQueue(context.Background(), storage, "serial", first, groups); got == nil || got.ID != newer.ID {
 		t.Fatal("active sibling did not start after oldest was archived")
 	}
-	if got := drainGroupQueue(context.Background(), storage, "serial", second, groups); got != nil || spawns != 1 {
+	if got, _ := drainGroupQueue(context.Background(), storage, "serial", second, groups); got != nil || spawns != 1 {
 		t.Fatalf("second drain returned %v, total spawns %d, want one", got, spawns)
 	}
 	if n := findByTitle(loadStore(t, profile), "older"); n == nil || !n.IsArchived() || n.Status != session.StatusQueued || n.QueuedMessage != "keep" {

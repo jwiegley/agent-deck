@@ -7,6 +7,7 @@ import (
 
 	"github.com/asheshgoplani/agent-deck/internal/health"
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // ifIdleSendLockWait bounds how long restart --if-idle waits for a send in
@@ -132,7 +133,13 @@ func (deps Deps) sessionRestart(ctx context.Context, in SessionRestartIn) (Sessi
 	var spawnErr error
 	persistenceWarning := ""
 	out.Unarchived, err = session.UnarchiveAround(inst, "restart", d.storage.PersistArchived, func() error {
-		runtime, restartErr := restartRuntime(inst, in.Env)
+		var runtime statedb.RuntimeState
+		var restartErr error
+		if in.Fresh {
+			runtime, restartErr = inst.RestartFreshRuntime()
+		} else {
+			runtime, restartErr = restartRuntime(inst, in.Env)
+		}
 		restartErr, persistenceWarning = consumeRuntime(inst, runtime, restartErr)
 		if restartErr != nil {
 			return restartErr

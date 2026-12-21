@@ -1087,7 +1087,13 @@ func handleSessionRestart(profile string, args []string) {
 	persistenceWarning := ""
 	var spawnErr error
 	unarchived, err := session.UnarchiveAround(inst, "restart", storage.PersistArchived, func() error {
-		runtime, restartErr := inst.RestartWithEnvRuntime(envFlags.Map())
+		var runtime statedb.RuntimeState
+		var restartErr error
+		if *fresh {
+			runtime, restartErr = inst.RestartFreshRuntime()
+		} else {
+			runtime, restartErr = inst.RestartWithEnvRuntime(envFlags.Map())
+		}
 		restartErr, persistenceWarning = consumeRuntimeResult(inst, runtime, restartErr)
 		if restartErr != nil {
 			return restartErr

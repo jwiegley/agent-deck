@@ -587,22 +587,6 @@ func TestInstallTickCancellationPreservesNonce(t *testing.T) {
 			t.Fatalf("pre-send cancellation replaced nonce: before=%+v after=%+v err=%v", before, after, err)
 		}
 	})
-	// The deadline can expire while preparing the body, before the POST is
-	// attempted. Both paths must leave the reserved nonce available for retry.
-	if r.Sent || (!r.Attempted && r.Reason != context.DeadlineExceeded.Error()) || time.Since(start) > time.Second {
-		t.Fatalf("deadline not respected: %+v", r)
-	}
-	before, _ := readInstallTick()
-	if before.Sent {
-		t.Fatal("cancellation acknowledged")
-	}
-	if r := maybeInstallTick(context.Background(), tickOK); !r.Sent {
-		t.Fatalf("retry %+v", r)
-	}
-	after, _ := readInstallTick()
-	if after.TickID != before.TickID {
-		t.Fatal("cancellation replaced nonce")
-	}
 }
 
 func TestInstallTickLocalCalendarMidnight(t *testing.T) {

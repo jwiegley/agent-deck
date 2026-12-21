@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
 // Review round 2 (finding 2): Claude publishes SessionEnd in the background,
@@ -41,12 +42,12 @@ func TestRecoverWaitsForLateCleanExitBeforeRestart(t *testing.T) {
 	rec := NewRecoverer()
 	rec.StillDown = func(*session.Instance) bool { return true }
 	restarted := false
-	rec.Restart = func(*session.Instance) error {
+	rec.RestartRuntime = func(inst *session.Instance) (statedb.RuntimeState, error) {
 		if !restarted {
 			restarted = true
 			close(restart)
 		}
-		return nil
+		return inst.RuntimeState(), nil
 	}
 	rec.Persist = func([]*session.Instance) error { return nil }
 	rec.Verify = func(*session.Instance) VerifyReport { return bootedReport() }
@@ -93,10 +94,10 @@ func TestRecoverExitGraceStillRecoversCrashes(t *testing.T) {
 		}
 	}
 	var restarted []string
-	rec.Restart = func(inst *session.Instance) error {
+	rec.RestartRuntime = func(inst *session.Instance) (statedb.RuntimeState, error) {
 		restarted = append(restarted, inst.Title)
 		sleptBeforeRestart[inst.Title] = total
-		return nil
+		return inst.RuntimeState(), nil
 	}
 	rec.Persist = func([]*session.Instance) error { return nil }
 	rec.Verify = func(*session.Instance) VerifyReport { return bootedReport() }
@@ -124,7 +125,10 @@ func TestRecoverExitGraceRechecksLiveness(t *testing.T) {
 	rec.Sleep = func(time.Duration) { waited = true }
 	rec.StillDown = func(*session.Instance) bool { return !waited }
 	restarted := false
-	rec.Restart = func(*session.Instance) error { restarted = true; return nil }
+	rec.RestartRuntime = func(inst *session.Instance) (statedb.RuntimeState, error) {
+		restarted = true
+		return inst.RuntimeState(), nil
+	}
 	rec.Persist = func([]*session.Instance) error { return nil }
 	rec.Verify = func(*session.Instance) VerifyReport { return bootedReport() }
 

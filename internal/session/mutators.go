@@ -384,13 +384,13 @@ func SetField(inst *Instance, field, value string, extraArgsTokens []string) (ol
 		inst.withWriteLock(func() { inst.ExtraArgs = cleaned })
 
 	case FieldClaudeSessionID:
-		oldValue = inst.ClaudeSessionID
+		inst.withReadLock(func() { oldValue = inst.ClaudeSessionID })
 		if err := inst.publishRuntimeBinding("claude", value, time.Now()); err != nil {
 			return oldValue, nil, err
 		}
 		// #1815: an operator naming the conversation id for this session is
 		// an explicit ownership declaration.
-		inst.markClaudeSessionIDVerified()
+		inst.markClaudeSessionIDValueVerified(value)
 		postCommit = makeSessionEnvPostCommit(inst, "CLAUDE_SESSION_ID", value)
 		// Issue #923 (reporter @bautrey): when the user explicitly clears
 		// the session id, the hook .sid sidecar at
@@ -411,7 +411,7 @@ func SetField(inst *Instance, field, value string, extraArgsTokens []string) (ol
 		postCommit = makeSessionEnvPostCommit(inst, "COPILOT_SESSION_ID", value)
 
 	case FieldGeminiSessionID:
-		oldValue = inst.GeminiSessionID
+		inst.withReadLock(func() { oldValue = inst.GeminiSessionID })
 		if err := inst.publishRuntimeBinding("gemini", value, time.Now()); err != nil {
 			return oldValue, nil, err
 		}
