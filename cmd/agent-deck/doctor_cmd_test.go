@@ -335,7 +335,7 @@ func TestDoctorStoreReadOnly(t *testing.T) {
 func TestDoctorLiveStore(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, ".agent-deck")
-	path := seedStoreCLI(t, root, cliTestProfile, 1)
+	path := seedStoreCLI(t, root, cliTestProfile, 0)
 	writer, err := statedb.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +344,7 @@ func TestDoctorLiveStore(t *testing.T) {
 	if err := writer.SaveGroups([]*statedb.GroupRow{{Path: "live/child", Name: "child"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writer.DB().Exec("UPDATE instances SET tmux_session = 'agentdeck_tracked'"); err != nil {
+	if err := writer.SaveInstance(&statedb.InstanceRow{ID: "live", Title: "live", ProjectPath: home, Tool: "shell", Status: "idle", TmuxSession: "agentdeck_tracked"}); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := writer.DB().Begin()
