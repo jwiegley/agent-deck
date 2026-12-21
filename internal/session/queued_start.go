@@ -246,7 +246,7 @@ func queuedMessagePreview(message string) string {
 // profile mutation lock.
 //
 // The row is claimed and its queued message taken in one write
-// (StateDB.TakeQueued with claim): of two drainers, or a drainer and a direct
+// (StateDB.TakeQueuedWithArchive with claim): of two drainers, or a drainer and a direct
 // start, only one takes it. The message then goes to the send queue before
 // the spawn, so a failed spawn leaves it waiting for the session. Only inst's
 // row is written, never the full list.
