@@ -84,12 +84,12 @@ func TestGlobalSearchStart_RunsConfiguredClaudeWithConversationID(t *testing.T) 
 }
 
 // writeGlobalSearchRecordingWrapper writes a stand-in claude binary that
-// records its argv, one per line, then exits. It writes to a temp file and
-// renames so a poller never reads a half-written record.
+// records its argv atomically, then stays alive like the interactive CLI.
+// Otherwise it can exit between the live probe and runtime stamping.
 func writeGlobalSearchRecordingWrapper(t *testing.T, path, record string) {
 	t.Helper()
 	q := shellescape.Quote(record)
-	stub := "#!/bin/sh\n{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; } > " + q + ".tmp && mv " + q + ".tmp " + q + "\n"
+	stub := "#!/bin/sh\n{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; } > " + q + ".tmp && mv " + q + ".tmp " + q + "\nexec sleep 60\n"
 	if err := os.WriteFile(path, []byte(stub), 0o755); err != nil {
 		t.Fatalf("write wrapper: %v", err)
 	}
