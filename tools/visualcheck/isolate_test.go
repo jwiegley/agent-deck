@@ -39,6 +39,16 @@ func polluteProcessState(t *testing.T) string {
 // whatever the previous run or the caller's shell left behind.
 func TestPinVisualCheckEnvDropsAmbientState(t *testing.T) {
 	stale := polluteProcessState(t)
+	// The cache probe runs `go env` in this disposable home. Its telemetry
+	// child can outlive the probe and race TempDir cleanup. Opt out only in
+	// the fixture, before starting any Go command.
+	telemetry := filepath.Join(stale, ".config", "go", "telemetry")
+	if err := os.MkdirAll(telemetry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(telemetry, "mode"), []byte("off"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("GOCACHE", "")
 	if err := os.Unsetenv("GOCACHE"); err != nil {
 		t.Fatal(err)
