@@ -65,7 +65,7 @@ func CloneInstanceRow(row *InstanceRow) *InstanceRow {
 }
 
 // CommitNativeHarnessSwitch atomically verifies the source identity then
-// changes only the account and tool fields, preserving runtime-owned IDs. It never writes
+// changes account, tool and any pending command migration, preserving runtime-owned IDs. It never writes
 // status or unrelated metadata from a stale process snapshot.
 func (s *StateDB) CommitNativeHarnessSwitch(source, target NativeHarnessSwitchIdentity) (*InstanceRow, error) {
 	if source.ID == "" || target.ID != source.ID || target.Tool == "" || target.Incarnation != source.Incarnation || target.ClaudeSessionID != source.ClaudeSessionID || target.CodexSessionID != source.CodexSessionID {
@@ -149,6 +149,9 @@ func (s *StateDB) commitNativeHarnessSwitchOnce(source, target NativeHarnessSwit
 		}
 		committed = CloneInstanceRow(current)
 		committed.Tool, committed.Account = target.Tool, target.Account
+		if target.MigrateCommand {
+			committed.Command = target.Command
+		}
 		fields, err := toolDataFields(committed.ToolData)
 		if err != nil {
 			return err

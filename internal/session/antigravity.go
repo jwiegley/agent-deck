@@ -596,7 +596,10 @@ func antigravityProfileFromDBPath(dbPath string) string {
 
 func (i *Instance) antigravityProfile() string {
 	if i != nil {
-		if owner := i.restartDB.Load(); owner != nil {
+		i.mu.RLock()
+		owner := i.owningDB
+		i.mu.RUnlock()
+		if owner != nil {
 			if p := antigravityProfileFromDBPath(owner.Path()); p != "" {
 				return p
 			}

@@ -879,7 +879,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	// max_concurrent cap, mark this session queued instead of starting.
 	// Groups with max_concurrent<=0 (legacy default) skip this check.
 	if shouldQueue {
-		if creationRollback != nil {
+		if *startupQuery != "" {
 			err := creationRollback.run("queue startup query", func() error {
 				return fmt.Errorf("startup query cannot be queued; retry when group capacity is available")
 			})

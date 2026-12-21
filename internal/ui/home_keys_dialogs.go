@@ -1493,7 +1493,7 @@ func (h *Home) applyMultiRepoPathChanges(inst *session.Instance, newPaths []stri
 		// Update instance fields under write lock to avoid races with
 		// the background status worker that reads via instanceByID.
 		h.instancesMu.Lock()
-		selected.ProjectPath = newProjectPath
+		selected.SetProjectPathThreadSafe(newProjectPath)
 		selected.AdditionalPaths = newAdditionalPaths
 		if selected.GetTmuxSession() != nil {
 			selected.GetTmuxSession().WorkDir = tempDir

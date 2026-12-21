@@ -267,6 +267,10 @@ func (s *Storage) StartQueued(inst *Instance) (QueuedStart, error) {
 		return QueuedStart{}, fmt.Errorf("claiming queued start of %s: %w", inst.Title, err)
 	}
 	if !claimed {
+		if !archivedAt.IsZero() {
+			inst.SetArchivedAtThreadSafe(archivedAt)
+			return QueuedStart{}, nil
+		}
 		// Another drainer or a direct start took it first, or the row is
 		// gone, and the caller's copy is stale. It adopts the durable runtime
 		// the winner committed, or with none reads as starting, so a drain

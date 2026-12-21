@@ -284,6 +284,10 @@ type HookStatus struct {
 	Sequence                 uint64
 	codexCompletionConsumed  bool
 	Fingerprint              HookStatusFingerprint // Exact source-file identity
+	// LaunchToken is the launch token of the process that wrote the record
+	// (launch_token, issue #3603; see launch_token.go). Empty when the
+	// writer had none.
+	LaunchToken string
 	// PiSettleTurnID, PiSettleSessionID and PiSettledAt are a pi run's identity,
 	// merged into the status file by the run's agent_settled without a status
 	// edge. The next turn_start rebuilds the file and erases them.

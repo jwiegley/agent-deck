@@ -41,11 +41,16 @@ func (s *StateDB) TakeQueuedWithArchive(id, tool string, claim bool) (message, s
 		return s.withImmediateTransaction(func(tx *immediateTransaction) error {
 			var current string
 			var raw []byte
-			if err := tx.QueryRow(`SELECT status, tool_data, tmux_session FROM instances WHERE id = ?`, id).Scan(&current, &raw, &tmuxName); err != nil {
+			var archivedUnix int64
+			if err := tx.QueryRow(`SELECT status, tool_data, tmux_session, archived_at FROM instances WHERE id = ?`, id).Scan(&current, &raw, &tmuxName, &archivedUnix); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return nil
 				}
 				return err
+			}
+			if claim && archivedUnix > 0 {
+				archivedAt = time.Unix(archivedUnix, 0).UTC()
+				return nil
 			}
 			var runtimeStatus string
 			hasRuntime := true

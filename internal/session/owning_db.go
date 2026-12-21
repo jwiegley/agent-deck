@@ -85,12 +85,9 @@ func (i *Instance) resolveOwningStateDB(owner *statedb.StateDB, snapshot *instan
 		return owner, release, nil
 	}
 	path := snapshot.dbPath
-	if _, err := os.Stat(path); err != nil {
-		return nil, release, fmt.Errorf("owning state database %s: %w", path, err)
-	}
-	reopened, err := statedb.Open(path)
+	reopened, err := statedb.OpenExisting(path)
 	if err != nil {
-		return nil, release, err
+		return nil, release, fmt.Errorf("owning state database %s: %w", path, err)
 	}
 	if p := owner.Profile(); p != "" {
 		if err := reopened.BindProfile(p); err != nil {

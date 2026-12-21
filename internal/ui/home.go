@@ -3610,9 +3610,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Use forceSave to bypass the external-change abort - restore MUST persist
 		h.forceSaveInstances()
 		if msg.warning != "" {
-			h.setError(fmt.Errorf("restored '%s' (%s)", canonical.Title, msg.warning))
+			h.setError(fmt.Errorf("restored '%s' (%s)", h.sessionTitle(canonical), msg.warning))
 		} else {
-			h.setNotice("restored '%s'", canonical.Title)
+			h.setNotice("restored '%s'", h.sessionTitle(canonical))
 		}
 		// The row is back: the delete has nothing left to sweep, so its
 		// pending record goes (off the Update loop).

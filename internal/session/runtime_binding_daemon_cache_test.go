@@ -202,7 +202,7 @@ func TestRuntimeLifecycle_DaemonPollStateDoesNotCarryFlipAcrossTUILifetime(t *te
 func TestRuntimeLifecycle_DaemonPruneDeletedProfileRetiresEveryProfileMap(t *testing.T) {
 	profileKeyed := []string{
 		"storages", "lastStatus", "initialized", "livePrior", "lastDone", "lastSuppressedDone", "lastTurn",
-		"journaledRun", "lastSelfTurn", "lastDoneScan", "journalWriters", "lastJournaled", "pollState",
+		"journaledRun", "lastSelfTurn", "lastDoneScan", "journalWriters", "lastJournaled", "pollState", "prevProbes",
 		"ledgers", "ledgerLocks", "ledgerOpenFailed", "commsPrompts", "lastImportPrune",
 		"idleExitPending", "idleExitTold", "codexTurns", "dormant",
 		"idleTimeouts", "substateRecorders",
@@ -217,6 +217,7 @@ func TestRuntimeLifecycle_DaemonPruneDeletedProfileRetiresEveryProfileMap(t *tes
 	notProfileScoped := map[string]bool{"passStatus": true}
 
 	d := NewTransitionDaemon()
+	d.prevProbes = make(map[string]map[string]daemonPrevProbe)
 	if d.idleExitPending == nil {
 		d.idleExitPending = map[string]map[string]idleExitEntry{}
 	}
@@ -253,6 +254,7 @@ func TestRuntimeLifecycle_DaemonPruneDeletedProfileRetiresEveryProfileMap(t *tes
 		d.journalWriters[profile] = health.NewAsyncWriter(appenders[profile], 8)
 		d.lastJournaled[profile] = map[string]string{"worker": "running|"}
 		d.pollState[profile] = map[string]instancePollingState{"worker": {}}
+		d.prevProbes[profile] = map[string]daemonPrevProbe{"worker": {}}
 		d.ledgers[profile] = nil
 		d.ledgerLocks[profile] = nil
 		d.ledgerOpenFailed[profile] = time.Now()

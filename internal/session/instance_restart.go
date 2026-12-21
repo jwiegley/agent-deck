@@ -755,6 +755,11 @@ func (i *Instance) restartWithTransition(transition *runtimeTransitionAuthority,
 		}
 		// Capture the physical replacement before a failed CAS can adopt a
 		// different durable winner into this Instance.
+		if transition.fresh && IsClaudeCompatible(i.Tool) && persistedClaudeSessionCommand(i.Command) {
+			// Do not re-adopt the discarded conversation on the next start.
+			i.Command = "claude"
+			i.IsForkAwaitingStart = false
+		}
 		i.commitOwnershipAfterRestart(ownershipCommand)
 		candidate, plan, committed, persistErr := i.commitPhysicalRuntime(transition)
 		if spawnedRuntimeGone(persistErr) {
@@ -1284,7 +1289,7 @@ fallbackRecreate:
 		// Route to appropriate command builder based on tool
 		switch {
 		case IsClaudeCompatible(i.Tool):
-			command = i.buildClaudeCommand(i.Command)
+			command = i.buildClaudeLaunchCommand(i.Command, "", transition.fresh)
 		case i.Tool == "gemini":
 			command = i.buildGeminiCommand(i.Command)
 		case i.Tool == "antigravity":

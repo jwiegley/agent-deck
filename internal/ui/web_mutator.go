@@ -296,7 +296,10 @@ func (m *WebMutator) StartSession(id string) error {
 		if warning != "" {
 			uiLog.Warn("web_start_partial_success", "warning", warning, "instance_id", inst.ID)
 		}
-		return startErr
+		if startErr != nil {
+			return startErr
+		}
+		return inst.VerifySpawned(webSpawnVerifyWait)
 	})
 	return err
 }
@@ -426,7 +429,10 @@ func (m *WebMutator) RestartSession(id string) error {
 		if warning != "" {
 			uiLog.Warn("web_restart_partial_success", "warning", warning, "instance_id", inst.ID)
 		}
-		return restartErr
+		if restartErr != nil {
+			return restartErr
+		}
+		return inst.VerifySpawned(webSpawnVerifyWait)
 	})
 	return err
 }

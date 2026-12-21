@@ -762,7 +762,11 @@ func (s *StateDB) migrateOnce() error {
 	// a newer migrator commit after this process inspected metadata but before
 	// its first write, allowing this older binary to mutate and downgrade the
 	// newer schema.
-	migrationDB, err := sql.Open("sqlite", s.path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(on)&_txlock=immediate")
+	dsn, err := FileDSN(s.path, "mode=rw&_pragma=busy_timeout(5000)&_pragma=foreign_keys(on)&_txlock=immediate")
+	if err != nil {
+		return err
+	}
+	migrationDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("statedb: open migration connection: %w", err)
 	}

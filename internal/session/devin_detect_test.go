@@ -95,7 +95,7 @@ func TestPostStartSyncDevin_WaitsForRow(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		// Not writeDevinFixtureSession: t.Fatal must not run off the test goroutine.
 		// The discovery reader can hold a shared lock during this insert.
-		db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(2000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(dbPath)+"?_pragma=busy_timeout(2000)")
 		if err != nil {
 			t.Errorf("open fixture db: %v", err)
 			return

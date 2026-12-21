@@ -674,23 +674,23 @@ func (i *Instance) probeTerminatedPaneStatus(ctx context.Context, observed state
 // for the pane's exit status; nil asks nothing, for a session a pass listing
 // proved gone (only the exit receipt and the hook status remain).
 func (i *Instance) probeTerminatedPaneStatusOf(ctx context.Context, observed statedb.RuntimeState, current Status, tmuxSession *tmux.Session) (Status, error) {
-	tool := i.Tool
-	hookStatus := i.hookStatus
-	paneDeadExitStatus := i.paneDeadExitStatusForTest
+	pass := statusProbePass(ctx)
+	tool, instanceID := i.Tool, i.ID
+	hookStatus := i.terminatedPaneHookStatusLocked(pass)
+	sample := i.paneDeadExitStatusForTest
 	receiptPath := i.trackedCommandExitReceiptPath()
 
 	i.mu.Unlock()
-	exitCode, haveExitCode := 0, false
-	if tmuxSession != nil {
-		if paneDeadExitStatus == nil {
-			paneDeadExitStatus = tmuxSession.PaneDeadExitStatus
-		}
-		exitCode, haveExitCode = paneDeadExitStatus()
+	if tmuxSession == nil {
+		sample = nil
+	} else if sample == nil {
+		sample = tmuxSession.PaneDeadExitStatus
 	}
+	exitCode, haveExitCode := launchExitEvidence(pass, instanceID, tool, sample)
 	if !haveExitCode && receiptPath != "" {
 		exitCode, haveExitCode = readCommandExitReceipt(receiptPath)
 	}
-	candidate, substate := classifyTerminatedPane(exitCode, haveExitCode, tool, hookStatus)
+	candidate, substate := classifyTerminatedPaneFor(pass, exitCode, haveExitCode, tool, hookStatus)
 	i.mu.Lock()
 	if err := i.statusProbeCurrentLocked(ctx, observed); err != nil {
 		return current, err
@@ -700,6 +700,7 @@ func (i *Instance) probeTerminatedPaneStatusOf(ctx context.Context, observed sta
 	}
 	candidate, substate = i.classifyCustomCommandExit(candidate, substate, exitCode, haveExitCode)
 	i.terminatedPaneSubstate = substate
+	i.terminatedPaneHadExitCode = haveExitCode
 	i.setTerminatedPaneExitCode(exitCode, haveExitCode)
 	return candidate, nil
 }

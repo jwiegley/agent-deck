@@ -865,7 +865,15 @@ type Instance struct {
 	// Use GetStatus()/SetStatus() and GetTool()/SetTool() for thread-safe access.
 	// UpdateStatus() acquires the write lock internally.
 	mu sync.RWMutex
-	// Archive state is read by the TUI while status probes may hold mu.
+	// sortKeys is the title and pin last read under mu by a list sort
+	// (sortKeysThreadSafe), used when mu is busy so a sort never waits on
+	// it and never reads the fields SetField writes under it (#3639).
+	sortKeys atomic.Pointer[instanceSortKeys]
+
+	// archiveMu guards ArchivedAt (IsArchived, SetArchivedAtThreadSafe) and
+	// SupersededBy (SupersededByThreadSafe), which the switch sets together.
+	// It is not mu: UpdateStatus holds mu across tool detection and metadata
+	// I/O, and the TUI checks the archive state of every row it renders.
 	archiveMu sync.RWMutex
 
 	// statusProbeGate permits one status observation per logical instance. It is
@@ -1016,10 +1024,11 @@ type Instance struct {
 	openCodeAPIMemo openCodeAPIStatusMemo
 }
 
-// instancePollingState is process-local status machinery that must survive a
-// long-lived poller's storage reload. It deliberately excludes durable session
-// data: SQLite remains authoritative for that on every pass.
+// instancePollingIdentity scopes the daemon's caches to one runtime and
+// its bindings, even when a restart reuses the tmux name and timestamp.
 type instancePollingIdentity struct {
+	incarnation   string
+	generation    uint64
 	tool          string
 	createdAt     time.Time
 	lastStartedAt time.Time
@@ -1032,7 +1041,8 @@ type instancePollingIdentity struct {
 }
 
 func (identity instancePollingIdentity) equal(other instancePollingIdentity) bool {
-	return identity.tool == other.tool &&
+	return identity.incarnation == other.incarnation && identity.generation == other.generation &&
+		identity.tool == other.tool &&
 		identity.createdAt.Equal(other.createdAt) &&
 		identity.lastStartedAt.Equal(other.lastStartedAt) &&
 		identity.claudeSessionID == other.claudeSessionID &&
@@ -1069,8 +1079,6 @@ type instancePollingState struct {
 
 	lastErrorCheck           time.Time
 	lastErrorCheckGeneration uint64
-	lastIdleCheck            time.Time
-	lastKnownActivity        int64
 	lastSessionMetaSync      time.Time
 	validatedHookBindings    map[string]validatedHookRuntimeBinding
 
@@ -1132,6 +1140,8 @@ func (i *Instance) restartPersistenceDB() *statedb.StateDB {
 
 func (i *Instance) pollingIdentityLocked() instancePollingIdentity {
 	return instancePollingIdentity{
+		incarnation:       i.persistenceIncarnation,
+		generation:        i.RuntimeGeneration,
 		tool:              i.Tool,
 		createdAt:         i.CreatedAt,
 		lastStartedAt:     i.LastStartedAt,
@@ -1162,8 +1172,6 @@ func (i *Instance) pollingStateForIdentity(identity instancePollingIdentity) ins
 		cachedPrompt:             i.cachedPrompt,
 		lastErrorCheck:           i.lastErrorCheck,
 		lastErrorCheckGeneration: i.lastErrorCheckGeneration,
-		lastIdleCheck:            i.lastIdleCheck,
-		lastKnownActivity:        i.lastKnownActivity,
 		lastSessionMetaSync:      i.lastSessionMetaSync,
 		validatedHookBindings:    maps.Clone(i.validatedHookBindings),
 		hermesGatewayCheckedAt:   i.hermesGatewayCheckedAt,
@@ -1190,10 +1198,9 @@ func (i *Instance) restorePollingState(state instancePollingState) bool {
 		if !tmuxRuntimeCompatible(i.tmuxSession, state.tmuxSession) {
 			return false
 		}
-		// ReconnectSessionLazy creates a fresh wrapper on every DB load. Reusing
-		// the compatible prior wrapper preserves its env cache, pane cache, and
-		// status tracker, which otherwise restart cold and shell out every poll.
-		i.tmuxSession = state.tmuxSession
+		// Keep the new wrapper: only carryOverDaemonProbeState can decide
+		// whether the previous pane activity and substate are still valid.
+		i.tmuxSession.InheritSetup(state.tmuxSession)
 	}
 
 	i.lastOpenCodeScanAt = state.lastOpenCodeScanAt
@@ -1209,8 +1216,6 @@ func (i *Instance) restorePollingState(state instancePollingState) bool {
 	i.cachedPrompt = state.cachedPrompt
 	i.lastErrorCheck = state.lastErrorCheck
 	i.lastErrorCheckGeneration = state.lastErrorCheckGeneration
-	i.lastIdleCheck = state.lastIdleCheck
-	i.lastKnownActivity = state.lastKnownActivity
 	i.lastSessionMetaSync = state.lastSessionMetaSync
 	i.validatedHookBindings = maps.Clone(state.validatedHookBindings)
 	i.hermesGatewayCheckedAt = state.hermesGatewayCheckedAt
@@ -1792,7 +1797,6 @@ func NewInstance(title, projectPath string) *Instance {
 	inst := &Instance{
 		ID:                     id,
 		persistenceIncarnation: newPersistenceIncarnation(),
-		Account:                strings.TrimSpace(os.Getenv("AGENTDECK_ACCOUNT")),
 		Title:                  title,
 		ProjectPath:            projectPath,
 		GroupPath:              extractGroupPath(projectPath), // Auto-assign group from path
@@ -1919,7 +1923,6 @@ func NewInstanceWithTool(title, projectPath, tool string) *Instance {
 	inst := &Instance{
 		ID:                     id,
 		persistenceIncarnation: newPersistenceIncarnation(),
-		Account:                strings.TrimSpace(os.Getenv("AGENTDECK_ACCOUNT")),
 		Title:                  title,
 		ProjectPath:            projectPath,
 		GroupPath:              extractGroupPath(projectPath),
@@ -2075,7 +2078,7 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		// and silently drop --resume / --fork-session. Run the fork command
 		// verbatim and clear the sentinel so a subsequent Restart() takes the
 		// normal resume path.
-		if i.IsForkAwaitingStart && !fresh {
+		if i.IsForkAwaitingStart {
 			command = i.consumeClaudeForkStartCommand()
 			i.logNoResume("fork_awaiting_start")
 			break
@@ -2096,14 +2099,12 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		// the field before the existing resume/fresh branch below decides.
 		// If discovery finds nothing, the field stays empty and the
 		// else-branch fires as today (fresh session).
-		if !fresh {
-			i.ensureClaudeSessionIDFromDisk()
-		}
+		i.ensureClaudeSessionIDFromDisk()
 		if i.ClaudeSessionID != "" {
 			command = i.buildClaudeResumeCommand()
 		} else {
 			i.logNoResume("fresh_session")
-			command = i.buildClaudeLaunchCommand(i.Command, "", fresh)
+			command = i.buildClaudeLaunchCommand(i.Command, "", false)
 		}
 	case i.Tool == "gemini":
 		command = i.buildGeminiCommand(i.Command)
@@ -2261,6 +2262,7 @@ func (i *Instance) start(result *statedb.RuntimeState) (startErr error) {
 		i.recordTmuxStartFailure(diagnosticCommand, err)
 		return fmt.Errorf("failed to start tmux session: %w", i.spawnPromptError(err))
 	}
+	i.commitLaunchToken()
 
 	// gen AND the wake channel are both produced here, in the caller, so no
 	// bump can slip into the gap before the watcher subscribes (see
@@ -2716,6 +2718,7 @@ func (i *Instance) startWithMessage(message string, result *statedb.RuntimeState
 		i.recordTmuxStartFailure(diagnosticCommand, err, message)
 		return fmt.Errorf("failed to start tmux session: %w", i.spawnPromptError(err, message))
 	}
+	i.commitLaunchToken()
 
 	// One generation for this spawn, shared by the ownership claim and the
 	// fast-death watcher (sister path to Start()).
@@ -2990,7 +2993,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	// The skip trusts only the generation that check confirmed absent.
 	if (candidate == StatusError || candidate == StatusStopped || candidate == StatusQueued) && !i.lastErrorCheck.IsZero() &&
 		i.lastErrorCheckGeneration == observed.Generation &&
-		time.Since(i.lastErrorCheck) < errorRecheckInterval {
+		time.Since(i.lastErrorCheck) < errorRecheckInterval && !i.tmuxSession.ExistsCached() {
 		recordStatusNoVerdict(ctx)
 		return candidate, ctx.Err() // Skip - still in error/stopped/queued, checked recently
 	}
@@ -3000,7 +3003,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	// health budget. A recheck of a confirmed ghost stays dead as is; a first
 	// sighting still runs the terminated-pane classification below.
 	if (candidate == StatusError || candidate == StatusStopped) && i.tmuxSession.AbsentFromCache() {
-		if !i.lastErrorCheck.IsZero() && i.lastErrorCheckGeneration == observed.Generation {
+		if !i.lastErrorCheck.IsZero() && i.lastErrorCheckGeneration == observed.Generation && !i.lateCleanExitOnDiskLocked(pass) {
 			i.lastErrorCheck = time.Now()
 			recordStatusNoVerdict(ctx)
 			return candidate, ctx.Err()
@@ -3163,21 +3166,28 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	// path below would hide the crash: a dead pane is judged first, by its
 	// exit code. The probe runs only while such a record is the newest.
 	if pass.HookStatusTool(i.Tool) && HookConversationSwitch(i.hookStatus, i.hookEvent) && i.tmuxSession != nil {
-		sess, stopRevision := i.tmuxSession, i.stopRevision
+		sess := i.tmuxSession
 		hookStatus, hookEvent, hookAt := i.hookStatus, i.hookEvent, i.hookLastUpdate
 		i.mu.Unlock()
 		dead := sess.IsPaneDead()
 		i.mu.Lock()
 		// A stop, a restart or a newer hook record while the lock was
 		// dropped: this sample is not about the current process.
-		if i.Status == StatusStopped || i.tmuxSession != sess || i.stopRevision != stopRevision ||
+		if err := i.statusProbeCurrentLocked(ctx, observed); err != nil {
+			return candidate, err
+		}
+		if i.Status == StatusStopped || i.tmuxSession != sess ||
 			i.hookStatus != hookStatus || i.hookEvent != hookEvent || !i.hookLastUpdate.Equal(hookAt) {
-			return nil
+			recordStatusNoVerdict(ctx)
+			return candidate, ctx.Err()
 		}
 		if dead {
-			i.applyTerminatedPaneStatusOf(pass, sess)
+			status, err := i.probeTerminatedPaneStatusOf(ctx, observed, candidate, sess)
+			if err != nil {
+				return candidate, err
+			}
 			i.refreshAuthHoldOnDeathLocked()
-			return nil
+			return status, ctx.Err()
 		}
 	}
 
@@ -3365,27 +3375,20 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 		i.mu.Lock()
 		// A restart or a rebind can change the bound id while the poll runs.
 		// A running result for the old id must not move the current session.
-		if i.Status == StatusStopped || i.OpenCodeSessionID != sessionID {
-			return nil
+		if err := i.statusProbeCurrentLocked(ctx, observed); err != nil {
+			return candidate, err
 		}
-		// Waiting ends a turn, including one sampled by a poll still in
-		// flight when the event arrived. A background job can outlive it.
+		if i.OpenCodeSessionID != sessionID {
+			recordStatusNoVerdict(ctx)
+			return candidate, ctx.Err()
+		}
 		newerWaiting := i.sseStatus == "waiting" && i.sseLastUpdate.After(poll.at)
 		if poll.job || (poll.turn && !newerWaiting) {
-			if i.Status != StatusRunning && i.tmuxSession != nil {
+			if candidate != StatusRunning && i.tmuxSession != nil {
 				i.tmuxSession.ResetAcknowledged()
 			}
-			i.Status = StatusRunning
-			i.releaseAuthHoldIfHealthyLocked()
 			i.statusSampledLive = true
-			// This branch returns before the metadata refresh below, so a
-			// long job would keep a stale bound id. Same refresh, outside
-			// the lock, then honour a stop that landed during it.
-			i.refreshOpenCodeBindingLocked(syncMetadata)
-			if i.Status == StatusStopped {
-				return nil
-			}
-			return nil
+			return StatusRunning, ctx.Err()
 		}
 	}
 
@@ -3661,7 +3664,11 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 	if !paneSampled && syncMetadata {
 		i.mu.Lock()
 		if sameStatusRuntime(committed, i.runtimeStateLocked()) && (i.Status == StatusRunning || i.Status == StatusWaiting) {
-			i.syncHookFastPathMetadataLocked(pass)
+			if i.Tool == "opencode" {
+				i.refreshOpenCodeBindingLocked(syncMetadata)
+			} else {
+				i.syncHookFastPathMetadataLocked(pass)
+			}
 		}
 		i.mu.Unlock()
 	}

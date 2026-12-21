@@ -294,7 +294,7 @@ func TestRuntimeLifecycle_StatusAuthority_TimedOutLateProbeCannotPublish(t *test
 	}
 	done := make(chan boundedResult, 1)
 	go func() {
-		state, timedOut := d.refreshInstanceStatusBounded("test", inst, observed, incarnation)
+		state, timedOut, _ := d.refreshInstanceStatusBounded("test", nil, inst, observed, incarnation)
 		done <- boundedResult{state: state, timedOut: timedOut}
 	}()
 	<-entered
