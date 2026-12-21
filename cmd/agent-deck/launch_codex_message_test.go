@@ -61,7 +61,9 @@ func TestLaunchCodexFailedMessageFileRollsBack(t *testing.T) {
 	home, bin := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(bin, "tmux"), `#!/bin/sh
 case " $* " in
-  *' has-session '*) echo "can't find session: $*" >&2; exit 1 ;;
+  *' has-session '*)
+    for target do :; done
+    echo "can't find session: ${target#=}" >&2; exit 1 ;;
   *' new-session '*) echo 'command too long' >&2; exit 1 ;;
 esac
 exit 0

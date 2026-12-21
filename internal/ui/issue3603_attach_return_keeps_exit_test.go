@@ -40,6 +40,9 @@ func TestIssue3603_AttachReturnKeepsCleanExitRecord(t *testing.T) {
 	inst.CreatedAt = now.Add(-2 * time.Second)
 	inst.Status = session.StatusWaiting
 	setAttachReturnTestInstances(h, []*session.Instance{inst})
+	if err := h.storage.InsertSessionAndVerify(inst, nil); err != nil {
+		t.Fatalf("seed attached session runtime: %v", err)
+	}
 	inst.UpdateHookStatus(&session.HookStatus{Status: "exited", Event: "SessionEnd", UpdatedAt: now})
 
 	_, cmd := h.Update(statusUpdateMsg{attachedSessionID: inst.ID})
@@ -77,6 +80,9 @@ func TestIssue3603_AttachReturnBeforeLateExitRecordEndsStopped(t *testing.T) {
 	inst.CreatedAt = now.Add(-2 * time.Second)
 	inst.Status = session.StatusWaiting
 	setAttachReturnTestInstances(h, []*session.Instance{inst})
+	if err := h.storage.InsertSessionAndVerify(inst, nil); err != nil {
+		t.Fatalf("seed attached session runtime: %v", err)
+	}
 	// The last hook from before /exit, cached in the instance.
 	inst.UpdateHookStatus(&session.HookStatus{Status: "running", Event: "UserPromptSubmit", UpdatedAt: now.Add(-time.Minute)})
 

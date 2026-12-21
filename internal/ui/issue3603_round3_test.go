@@ -62,6 +62,9 @@ func TestIssue3603_AttachReturnCrashNeverReadsStopped(t *testing.T) {
 			inst.CreatedAt = at.Add(-2 * time.Second)
 			inst.Status = session.StatusWaiting
 			setAttachReturnTestInstances(h, []*session.Instance{inst})
+			if err := h.storage.InsertSessionAndVerify(inst, nil); err != nil {
+				t.Fatalf("seed attached session runtime: %v", err)
+			}
 			_, _ = h.Update(statusUpdateMsg{attachedSessionID: inst.ID})
 			_ = inst.UpdateStatus()
 			if got := inst.GetStatusThreadSafe(); got == session.StatusStopped {
