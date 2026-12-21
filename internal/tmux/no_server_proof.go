@@ -160,8 +160,12 @@ func (p noServerProof) stillHolds() bool {
 	if p.missing {
 		return socketFileMissing(p.path)
 	}
-	now := socketFile(p.path)
-	return now != nil && os.SameFile(now, p.file) && now.ModTime().Equal(p.file.ModTime())
+	return sameSocketFile(p.path, p.file)
+}
+
+func sameSocketFile(path string, before fs.FileInfo) bool {
+	now := socketFile(path)
+	return now != nil && os.SameFile(now, before) && now.ModTime().Equal(before.ModTime())
 }
 
 // forgetNoServerProof drops socketName's proof: a server may start there now.

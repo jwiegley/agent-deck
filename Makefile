@@ -163,7 +163,7 @@ test-runtime-lifecycle:
 		"$$sandbox/cache" "$$sandbox/state" "$$sandbox/tmux" \
 		"$$sandbox/go-build" "$$sandbox/bin" "$$sandbox/tmp" "$$gomodcache"; \
 	printf '%s\n' '#!/bin/sh' \
-		'echo "no server running on hermetic runtime-lifecycle socket" >&2' \
+		'echo "no server running on $$TMUX_TMPDIR/hermetic" >&2' \
 		'exit 1' >"$$sandbox/bin/tmux"; \
 	chmod 755 "$$sandbox/bin/tmux"; \
 	unset TMUX TMUX_PANE; \
@@ -181,6 +181,7 @@ test-runtime-lifecycle:
 		GOSUMDB=off \
 		GOTOOLCHAIN=local \
 		AGENT_DECK_TEST_ISOLATED=1 \
+		AGENTDECK_LIFECYCLE_REAL_PATH="$$PATH" \
 		PATH="$$sandbox/bin:$$PATH"; \
 	: 'verify offline module-cache contents unless the fixed-output vendor tree is authoritative'; \
 	case " $${GOFLAGS:-} " in \

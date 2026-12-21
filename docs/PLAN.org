@@ -213,6 +213,24 @@ Found while reviewing Tasks 2 and 3 of the conductor-setup-safe-reinstall plan. 
 
 Seen in the v1.16.38 rebase's container runs (2026-11-09, golang 1.26.10 bookworm): TestAccountDoctorDirectories (internal/session) and TestStorageWatcherBuildCacheDefaultsSurviveHomeIsolation (internal/ui) each failed once with 'TempDir RemoveAll cleanup: unlinkat .../.config/go/telemetry...: directory not empty' and passed on rerun. A go subprocess run under the test's temporary HOME leaves Go's telemetry writing there while the TempDir is removed. Both tests are unchanged at the old fork main and upstream; gotestsum's --rerun-fails absorbs it in CI. Fix idea: run such go subprocesses with telemetry off (GOTELEMETRY=off in go env, or a telemetry dir outside the TempDir), or wait for the telemetry child before cleanup.
 
+* DONE [#C] Prove absence on empty persistent tmux servers
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-639
+:LABELS:   []
+:ISSUE_TYPE: bug
+:CREATED:  [2026-12-21 Mon 13:20]
+:MODIFIED: [2026-12-21 Mon 13:37]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-21 Mon 13:37]
+:CLOSE_REASON: Shared exact probe now corroborates no current target with a fresh, successful empty inventory on the unchanged socket under one deadline. The old CLI failed both empty phases; both entry points, live and sibling protection, concurrent creation, retry and worktree cleanup pass on Linux tmux 3.8 and 3.3a. Darwin tmux 3.8 CLI reproduction passed. make test-runtime-lifecycle passed under -race. Downstream pin and rollout tracked in nix-fjcx3.
+:SOURCE_REPO: agent-deck
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck
+:ORIGINAL_SIZE: 0
+:END:
+
+nix-fjcx3: Preserve runtime authority and fail closed when an exact no current target diagnostic cannot be confirmed by fresh inventory.
+
 * TODO [#D] SystemdUserDir ignores XDG_CONFIG_HOME
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17
