@@ -40,6 +40,8 @@ var codexOwnershipCache = struct {
 // passes remain visible. Create a new pass for each sweep; do not retain it
 // between sweeps.
 type StatusUpdatePass struct {
+	authorityMu sync.Mutex // see readOwnedRuntimeState
+
 	mu       sync.Mutex
 	bySocket map[string]codexOwnershipSnapshot
 	loading  map[string]chan struct{}

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,6 +15,61 @@ func setStatusProbeOverride(t *testing.T, fn func(context.Context, *Instance, st
 	old := statusProbeCandidateOverride
 	statusProbeCandidateOverride = fn
 	t.Cleanup(func() { statusProbeCandidateOverride = old })
+}
+
+// A menu pass must overlap pane probes without opening a cold SQLite
+// connection per worker for the ownership reads on either side of them.
+func TestStatusPassSharesWarmAuthorityConnection(t *testing.T) {
+	const workers = 10
+	started := time.Unix(7100, 0).UTC()
+	db, _ := runtimeLifecycleReviverFixture(t, StatusWaiting, started)
+	rows := make([]*Instance, workers)
+	for n := range rows {
+		id := fmt.Sprintf("pass-%d", n)
+		row := &statedb.InstanceRow{
+			ID: id, Title: id, Tool: "shell", ProjectPath: "/tmp",
+			Status: string(StatusWaiting), CreatedAt: started, LastStartedAt: started,
+		}
+		if err := db.SaveInstance(row); err != nil {
+			t.Fatal(err)
+		}
+		rows[n] = &Instance{ID: id, Status: StatusWaiting, LastStartedAt: started, owningDB: db}
+		rows[n].adoptPersistenceIncarnation(row.Incarnation)
+	}
+
+	entered := make(chan struct{}, workers)
+	release := make(chan struct{})
+	setStatusProbeOverride(t, func(context.Context, *Instance, statedb.RuntimeState) (Status, error) {
+		entered <- struct{}{}
+		<-release
+		return StatusWaiting, nil
+	})
+	before := db.DB().Stats()
+	var pass StatusUpdatePass
+	done := make(chan error, workers)
+	for _, row := range rows {
+		go func() { done <- pass.PreviewStatus(row) }()
+	}
+	timeout := time.After(5 * time.Second)
+wait:
+	for range rows {
+		select {
+		case <-entered:
+		case <-timeout:
+			t.Error("status pass serialized pane probes")
+			break wait
+		}
+	}
+	close(release)
+	for range rows {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	after := db.DB().Stats()
+	if extra := after.OpenConnections - before.OpenConnections + int(after.MaxIdleClosed-before.MaxIdleClosed); extra > 0 {
+		t.Errorf("status pass opened %d extra SQLite connections for ownership checks", extra)
+	}
 }
 
 func TestRuntimeLifecycle_StatusAuthority_DelayedGenerationCannotPublish(t *testing.T) {
