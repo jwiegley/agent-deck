@@ -345,6 +345,18 @@ func (p *StatusUpdatePass) PreviewStatus(i *Instance) error {
 	return err
 }
 
+// Each cold SQLite connection parses the full schema. Let workers reuse
+// the warm connection for these short reads instead of contending on
+// schema initialization. Never cache the result or hold this lock across
+// a pane probe: a replacement during the probe must still win.
+func (p *StatusUpdatePass) readOwnedRuntimeState(db *statedb.StateDB, id, incarnation string) (statedb.RuntimeState, bool, error) {
+	if p != nil {
+		p.authorityMu.Lock()
+		defer p.authorityMu.Unlock()
+	}
+	return db.ReadOwnedRuntimeState(id, incarnation)
+}
+
 func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.RuntimeState, incarnation string, persist bool) (statedb.RuntimeState, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -365,7 +377,7 @@ func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.Ru
 
 	db := i.restartPersistenceDB()
 	if db != nil {
-		durable, found, err := db.ReadOwnedRuntimeState(i.ID, incarnation)
+		durable, found, err := evidence.pass.readOwnedRuntimeState(db, i.ID, incarnation)
 		if err != nil {
 			return current, err
 		}
@@ -399,7 +411,7 @@ func (i *Instance) updateStatusObserved(ctx context.Context, observed statedb.Ru
 	next.Status = string(candidate)
 	if candidate == Status(observed.Status) || !persist {
 		if db != nil {
-			durable, found, err := db.ReadOwnedRuntimeState(i.ID, incarnation)
+			durable, found, err := evidence.pass.readOwnedRuntimeState(db, i.ID, incarnation)
 			if err != nil {
 				return current, errors.Join(probeErr, err)
 			}

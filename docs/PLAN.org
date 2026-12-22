@@ -483,15 +483,17 @@ Found in the v1.16.38 rebase review (2026-11-09). Upstream f12246d4 (#3072) boun
 - internal/session/instance_codex_detect.go runs ps -p with no deadline, via detectCodexSessionAttempt, which holds the lock (the darwin path).
 A hung ps or pgrep wedges that instance's lifecycle lock and leaves a reservation pending. Fix: boundedProcessOutput (or CommandContext with WaitDelay) under a shared budget, so a timeout fails the capture closed; put child enumeration behind a seam so a TestRuntimeLifecycle_ gate test needs no pgrep.
 
-* TODO [#D] Keep the web menu's pooled status pass ahead of the serial pass under -race
+* DONE [#D] Keep the web menu's pooled status pass ahead of the serial pass under -race
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17
 :ID:       agent-deck-9zg
 :LABELS:   []
 :ISSUE_TYPE: bug
 :CREATED:  [2026-10-28 Wed 06:35]
-:MODIFIED: [2026-10-28 Wed 10:29]
+:MODIFIED: [2026-12-21 Mon 23:52]
 :CREATED_BY: johnw
+:FINISHED: [2026-12-21 Mon 23:52]
+:CLOSE_REASON: The -race mutex profile attributed 96.5% of delay to ReadOwnedRuntimeState and 79% to initializing SQLite schemas: each worker opened a cold connection. Within a status pass, serialize only those short ownership queries so they reuse a warm connection. Do not reuse the results. The regression saw 17 extra connections before and none afterward; it also requires all ten pane probes to overlap. Six isolated race menu runs took 36-42% of serial after the fix (baseline failed 4/4); status equivalence and ordinary tests passed. No threshold changes.
 :SOURCE_REPO: .
 :ORIGINAL_SIZE: 0
 :END:
