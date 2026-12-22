@@ -8,12 +8,23 @@ import (
 	"testing"
 )
 
+// The fixture includes a session subpackage and a similarly named sibling.
+// Match the session-a/b/c ranges from .github/workflows/go-test.yml.
+const testEntryList = `if [[ $1 == list ]]; then
+    [[ $* == 'list -race ./...' ]] || exit 12
+    printf '%s\n' mod/cmd/tool mod/internal/session mod/internal/session/sub mod/internal/sessiondata
+    exit
+fi
+`
+
+const fullSuiteCalls = `test -race -count=1 -timeout 20m mod/cmd/tool mod/internal/sessiondata
+test -race -count=1 -timeout 20m -run ^Test[A-C] mod/internal/session mod/internal/session/sub
+test -race -count=1 -timeout 20m -run ^Test[D-I] mod/internal/session mod/internal/session/sub
+test -race -count=1 -timeout 20m -skip ^Test[A-I] mod/internal/session mod/internal/session/sub`
+
 func TestTestEntryIsolatesRuntimeState(t *testing.T) {
-	for _, failure := range []bool{false, true} {
-		name := "success"
-		if failure {
-			name = "failure"
-		}
+	for _, name := range []string{"success", "failure", "shard failure"} {
+		failure := name != "success"
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			bin := filepath.Join(root, "bin")
@@ -29,7 +40,7 @@ if [[ $1 == env ]]; then
     printf '%s\n' "$HOME/cache"
     exit
 fi
-[[ $1 == test && $GOENV == off ]]
+` + testEntryList + `[[ $1 == test && $GOENV == off ]]
 tmp_root=$(cd /tmp && pwd -P)
 [[ $TMPDIR == "$tmp_root"/adt.?????? ]] || { echo "TMPDIR $TMPDIR is not the short sandbox root" >&2; exit 11; }
 [[ $HOME == "$TMPDIR/home" && -d $HOME && $TMUX_TMPDIR == "$TMPDIR/tmux" ]]
@@ -44,17 +55,23 @@ done
     echo "test knobs dropped: PERF_BUDGET_MULTIPLIER=${PERF_BUDGET_MULTIPLIER-} VISUALCHECK_BINARY=${VISUALCHECK_BINARY-} VISUALCHECK_KEEP_SANDBOX=${VISUALCHECK_KEEP_SANDBOX-}" >&2
     exit 10
 }
-mkdir "$TMPDIR/visualcheck-artifacts"
+mkdir -p "$TMPDIR/visualcheck-artifacts"
 printf 'sheet\n' > "$TMPDIR/visualcheck-artifacts/contact-sheet.html"
-printf '%s\n' "$HOME" "$*" > "$GOCACHE/receipt"
+[[ -e "$GOCACHE/receipt" ]] || printf '%s\n' "$HOME" > "$GOCACHE/receipt"
+printf '%s\n' "$*" >> "$GOCACHE/receipt"
 [[ $* != 'test fail' ]] || exit 7
+if [[ -f $GOCACHE/fail-shard && $* == *'^Test[D-I]'* ]]; then exit 7; fi
 `
 			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0700); err != nil {
 				t.Fatal(err)
 			}
 			args := []string{"test.sh"}
-			if failure {
+			if name == "failure" {
 				args = append(args, "fail")
+			} else if name == "shard failure" {
+				if err := os.WriteFile(filepath.Join(cache, "fail-shard"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cmd := exec.Command("bash", args...)
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+root, "TMPDIR="+root, "SHELL=/bin/zsh",
@@ -78,8 +95,8 @@ printf '%s\n' "$HOME" "$*" > "$GOCACHE/receipt"
 			if _, err := os.Stat(filepath.Dir(lines[0])); !os.IsNotExist(err) {
 				t.Fatalf("sandbox not removed: %v", err)
 			}
-			if !failure && lines[1] != "test -race -count=1 -timeout 20m ./..." {
-				t.Fatalf("default test args = %q", lines[1])
+			if name != "failure" && strings.Join(lines[1:], "\n") != fullSuiteCalls {
+				t.Fatalf("default test args = %q", lines[1:])
 			}
 			kept, err := filepath.Glob(filepath.Join(root, "agent-deck-test-artifacts.*", "visualcheck-artifacts", "contact-sheet.html"))
 			if err != nil {
@@ -129,7 +146,7 @@ if [[ $1 == env ]]; then
     printf '%s\n' "$HOME/cache"
     exit
 fi
-printf '%s\n' "${PERF_BUDGET_MULTIPLIER-<unset>}" "$*" > "$GOCACHE/receipt"
+` + testEntryList + `printf '%s\n' "${PERF_BUDGET_MULTIPLIER-<unset>}" "$*" >> "$GOCACHE/receipt"
 `
 			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0700); err != nil {
 				t.Fatal(err)
@@ -155,13 +172,18 @@ printf '%s\n' "${PERF_BUDGET_MULTIPLIER-<unset>}" "$*" > "$GOCACHE/receipt"
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantArgs := "test -race -count=1 -timeout 20m ./..."
+			wantArgs := fullSuiteCalls
 			if tc.args != nil {
 				wantArgs = "test " + strings.Join(tc.args, " ")
 			}
 			lines := strings.Split(strings.TrimSuffix(string(receipt), "\n"), "\n")
-			if len(lines) != 2 || lines[0] != tc.want || lines[1] != wantArgs {
-				t.Fatalf("go test got PERF_BUDGET_MULTIPLIER %q and args %q, want %q and %q", lines[0], lines[1:], tc.want, wantArgs)
+			if len(lines) != 2*len(strings.Split(wantArgs, "\n")) {
+				t.Fatalf("unexpected test calls: %q", lines)
+			}
+			for n, args := range strings.Split(wantArgs, "\n") {
+				if lines[2*n] != tc.want || lines[2*n+1] != args {
+					t.Fatalf("got budget %q args %q, want %q and %q", lines[2*n], lines[2*n+1], tc.want, args)
+				}
 			}
 		})
 	}

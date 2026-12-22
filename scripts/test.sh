@@ -21,11 +21,7 @@ mkdir -p "$sandbox/home" "$sandbox/tmux"
 # are written against.
 bash_path=$(command -v bash)
 
-# Upstream's pre-push command plus upstream CI's per-package budget
-# (.github/workflows/go-test.yml: -race -timeout 20m). go test's default of
-# 10 minutes is shorter than internal/session takes on its own.
 if [[ $# -eq 0 ]]; then
-    set -- -race -count=1 -timeout 20m ./...
     # The full suite also gets the timing allowance upstream CI gives it
     # (.github/workflows/go-test.yml, step "Run tests": PERF_BUDGET_MULTIPLIER
     # '2.0'). TestPerf_* budgets are small multiples of a local -race median,
@@ -60,7 +56,41 @@ for name in GOTOOLCHAIN GOFLAGS CGO_ENABLED CC CXX SDKROOT DEVELOPER_DIR MACOSX_
     fi
 done
 status=0
-env -i "${test_env[@]}" go test "$@" || status=$?
+run_tests() {
+    local rc
+    env -i "${test_env[@]}" go test "$@" || {
+        rc=$?
+        # Finish the partition, but never let a later pass mask a failure.
+        if ((status == 0)); then status=$rc; fi
+    }
+}
+
+if [[ $# -gt 0 ]]; then
+    run_tests "$@"
+else
+    # Match .github/workflows/go-test.yml session-a/b/c. The session
+    # package outgrew one 20m race run; keep the same deadline per shard.
+    # List with the race build tags, and fail if enumeration fails.
+    packages=$(env -i "${test_env[@]}" go list -race ./...)
+    session=()
+    rest=()
+    while IFS= read -r pkg; do
+        case "$pkg" in
+            */internal/session | */internal/session/*) session+=("$pkg") ;;
+            *) rest+=("$pkg") ;;
+        esac
+    done <<< "$packages"
+    if ((${#session[@]} == 0 || ${#rest[@]} == 0)); then
+        echo "scripts/test.sh: incomplete package list" >&2
+        exit 1
+    fi
+    set -- -race -count=1 -timeout 20m
+    run_tests "$@" "${rest[@]}"
+    run_tests "$@" -run '^Test[A-C]' "${session[@]}"
+    run_tests "$@" -run '^Test[D-I]' "${session[@]}"
+    # The complement also covers examples, fuzz seeds and new names.
+    run_tests "$@" -skip '^Test[A-I]' "${session[@]}"
+fi
 # tools/visualcheck leaves its contact sheet, report and redraw frames in
 # $TMPDIR/visualcheck-artifacts for a reviewer to judge a DIFF. Move them out
 # of the sandbox before it is removed, but only when the run failed.
