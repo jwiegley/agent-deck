@@ -39,7 +39,9 @@ func entryPointCommands(name, contents string) string {
 	if name != "scripts/test.sh" {
 		return contents
 	}
-	return runnerDefaultArgs.ReplaceAllString(contents, "go test $1")
+	// The runner now appends the enumerated package lists at each call.
+	// Check its common flags as a whole-suite invocation.
+	return runnerDefaultArgs.ReplaceAllString(contents, "go test $1 ./...")
 }
 
 var (
@@ -184,6 +186,8 @@ func TestEntryPointCommandsReadsRunnerDefault(t *testing.T) {
 	}{
 		{"if [[ $# -eq 0 ]]; then\n    set -- -race -count=1 -timeout 20m ./...\nfi\n", false},
 		{"if [[ $# -eq 0 ]]; then\n    set -- -race -count=1 ./...\nfi\n", true},
+		{"set -- -race -count=1 -timeout 20m\n", false},
+		{"set -- -race -count=1\n", true},
 	} {
 		got := goTestTimeoutProblems("scripts/test.sh", entryPointCommands("scripts/test.sh", tc.in), want)
 		if (len(got) > 0) != tc.problem {
