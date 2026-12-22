@@ -730,7 +730,11 @@ func stepFork(w *widthRun) error {
 		if err != nil {
 			return false, err
 		}
-		return !contains(pane, "checking..."), nil
+		// The list can show the fork before its preview has rendered at all.
+		// Keep refreshing until the fork's own worktree result is visible.
+		return !contains(pane, "checking...") &&
+			strings.Contains(pane, "claude-waiting (fork)  ◐ waiting") &&
+			strings.Contains(pane, "Status:  clean"), nil
 	}, 30*time.Second); err != nil {
 		return err
 	}
