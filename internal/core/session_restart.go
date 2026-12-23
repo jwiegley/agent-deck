@@ -148,7 +148,7 @@ func (deps Deps) sessionRestart(ctx context.Context, in SessionRestartIn) (Sessi
 		return spawnErr
 	})
 	if spawnErr != nil {
-		return SessionRestartOut{}, d.failSpawn(ctx, "restart", inst, spawnErr)
+		return SessionRestartOut{}, d.failSpawn(ctx, "restart", inst, err)
 	}
 	if err != nil {
 		return SessionRestartOut{}, &Error{Code: CodeInvalid, Message: fmt.Sprintf("failed to restart session: %v", err), Cause: err}
