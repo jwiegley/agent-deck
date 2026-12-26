@@ -42,6 +42,9 @@ func newForeignChannelRig(t *testing.T, shellConfig, config string) *foreignChan
 		require.NoError(t, os.WriteFile(path, []byte(body), mode))
 	}
 	write("bin/claude", "#!/bin/sh\n[ -n \"$TMUX_PANE\" ] && [ \"$1\" != --version ] || { echo 1.0.0; exit 0; }\nenv > \"$PWD/rec.tmp\" && mv \"$PWD/rec.tmp\" \"$PWD/rec\"\nexec sleep 300\n", 0o755)
+	// Respawn runs bash -lc. A system profile may replace PATH, so restore
+	// the fake agent after login without setting any channel variables.
+	write(".bash_profile", "export PATH=\"$HOME/bin:$PATH\"\n", 0o600)
 	write(".claude/settings.json", "{}", 0o600)
 	write("config/agent-deck/config.toml", "[conductor]\nrecovery_turn = false\n[tmux]\nsocket_name = \"s\"\nlaunch_as = \"direct\"\n[updates]\nauto_update = false\ncheck_enabled = false\n[shell]\n"+shellConfig+"\n"+config, 0o600)
 	write("data/agent-deck/conductor/bob/meta.json", `{"name":"bob","agent":"claude","profile":"default","created_at":"2026-12-01T00:00:00Z"}`, 0o600)
