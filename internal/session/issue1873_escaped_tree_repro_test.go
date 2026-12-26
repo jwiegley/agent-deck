@@ -152,6 +152,15 @@ REC="$1"
 LINGER="$2"
 MARK="$REC/ready.$$"
 RELEASE="$REC/release.$$"
+# The zero-linger case races attribution, not generation publication.
+# Wait before forking, never between the child's marker and wrapper exit.
+if [ "$LINGER" = 0.00 ]; then
+  n=0
+  while [ ! -f "$REC/spawn" ]; do
+    n=$((n+1)); [ "$n" -lt 300 ] || exit 4
+    sleep 0.05
+  done
+fi
 setsid /bin/sh -c '
   trap "" HUP
   R="$1"; M="$2"
@@ -447,6 +456,9 @@ func startEscapedInstance(t *testing.T, w *escapedWrapper, id string) (*Instance
 
 	require.NoError(t, inst.Start())
 	t.Cleanup(func() { _ = inst.Kill() })
+	if w.linger == 0 {
+		require.NoError(t, os.WriteFile(filepath.Join(w.recDir, "spawn"), nil, 0o600))
+	}
 	// A wrapper with no linger can take the pane down before this probe runs;
 	// an unreadable pid is then expected, and the survivor is reparented by
 	// construction. Any other probe failure is a broken fixture.
