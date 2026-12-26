@@ -95,6 +95,16 @@ func (i *Instance) ensureClaudeSessionIDFromDiskForRestart() {
 // observes the active binding under i.mu alone
 // (captureActiveRuntimeBindingObservation).
 func (i *Instance) clearSessionBindingForFreshStart() error {
+	// Discovery and explicit choices take antigravitySyncMu before i.mu.
+	// Superseding the live conversation also reads the wrapper under i.mu.
+	if i.GetToolThreadSafe() == "antigravity" {
+		i.antigravitySyncMu.Lock()
+		defer i.antigravitySyncMu.Unlock()
+		if err := i.supersedeAntigravityConversation(); err != nil {
+			return err
+		}
+	}
+
 	i.mu.Lock()
 	if IsClaudeCompatible(i.Tool) {
 		i.ClaudeSessionID = ""
@@ -130,11 +140,6 @@ func (i *Instance) clearSessionBindingForFreshStart() error {
 	var antigravityTmux *tmux.Session
 	var hadAntigravityBinding bool
 	if i.Tool == "antigravity" {
-		i.antigravitySyncMu.Lock()
-		defer i.antigravitySyncMu.Unlock()
-		if err := i.supersedeAntigravityConversation(); err != nil {
-			return err
-		}
 		// Drop the binding, its timestamp and the launch-recorded tmux env so
 		// a fresh restart opens a new conversation instead of resuming the old.
 		hadAntigravityBinding = i.AntigravitySessionID != ""

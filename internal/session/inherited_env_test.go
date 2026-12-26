@@ -176,7 +176,17 @@ func TestInheritedEnv_StartPaths(t *testing.T) {
 					requireNoForeign(t, env, "SLACK_BOT_TOKEN", "DISCORD_STATE_DIR")
 				}
 			}
-			_, env := rig.launch(t, "start") // starts the server
+			if os.Getenv("TMUX") != "" {
+				// Start the destination server from the simulated parent pane.
+				// Drop the parent socket before runtime inventory: an unqualified
+				// tmux probe would otherwise target the inherited live server.
+				starter := tmux.NewSession("origin", rig.home)
+				starter.SocketName = rig.sock
+				require.NoError(t, starter.Start("sleep 300"))
+				require.NoError(t, os.Unsetenv("TMUX"))
+				require.NoError(t, os.Unsetenv("TMUX_PANE"))
+			}
+			_, env := rig.launch(t, "start")
 			check(env)
 			// Later launches come from the user's shell; the server tells.
 			for k := range p.env {

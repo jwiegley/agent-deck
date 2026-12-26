@@ -3183,15 +3183,6 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 		}
 	}
 
-	// Recheck cached evidence too: a rollout may acquire its subagent metadata
-	// after the hook was first read, or an older reader may have cached a
-	// foreign turn-end from a thread without a rollout.
-	if pass.IsCodexCompatible(i.Tool) && i.hookSessionID != "" &&
-		(i.shouldRejectCodexSubagentRebind(i.hookSessionID) ||
-			i.shouldRejectCodexUnbackedTurnEnd(i.hookSessionID, i.hookEvent)) {
-		i.clearRejectedCodexHookLocked(i.hookSessionID)
-	}
-
 	// Issue #2853: the pane exists here, so a "dead" hook (SessionEnd) from
 	// before the newest spawn began is the previous process's exit, not this
 	// one's (HookDeadFromEarlierSpawn).

@@ -55,6 +55,8 @@ done
 	i.Command = "agy"
 	i.AntigravitySessionID = "conv-old"
 	i.AntigravityDetectedAt = time.Now()
+	// Restart operates on a persisted incarnation, as in the CLI.
+	require.NoError(t, s.InsertSessionAndVerify(i, nil))
 	t.Cleanup(func() { _ = i.Kill() })
 	require.NoError(t, i.Restart())
 	requireAgyLaunch(t, i, "--conversation conv-old")
