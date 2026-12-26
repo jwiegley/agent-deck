@@ -1298,10 +1298,10 @@ Found during Task 5 of the conductor-setup-safe-reinstall plan. internal/update'
 :LABELS:   []
 :ISSUE_TYPE: task
 :CREATED:  [2026-12-26 Sat 01:00]
-:MODIFIED: [2026-12-26 Sat 10:14]
+:MODIFIED: [2026-12-26 Sat 11:45]
 :CREATED_BY: johnw
-:FINISHED: [2026-12-26 Sat 10:14]
-:CLOSE_REASON: Replayed 123 fork commits onto v1.16.48. Reconciled runtime, restart, hook and ownership behavior. Verified detached child 40 times and CI session partitions in Docker; publication remains gated.
+:FINISHED: [2026-12-26 Sat 11:45]
+:CLOSE_REASON: Replayed 123 commits onto v1.16.48. Verified runtime, adoption, input, ownership and sharded test fixes in Docker. Isolated concurrent build from test homes; publication requires full gates.
 :SOURCE_REPO: feature-agent-deck-upgrade-v1.16.48
 :SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck/.worktrees/feature-agent-deck-upgrade-v1.16.48
 :ORIGINAL_SIZE: 0

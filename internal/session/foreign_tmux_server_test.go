@@ -50,11 +50,35 @@ func buildForeignTUIBinary() {
 			return
 		}
 		foreignTUIBin = filepath.Join(dir, "agent-deck")
-		out, err := exec.Command("go", "build", "-o", foreignTUIBin, "../../cmd/agent-deck").CombinedOutput()
-		if err != nil {
-			foreignTUIBinErr = fmt.Errorf("%v: %s", err, out)
-		}
+		foreignTUIBinErr = buildForeignTUIAt(foreignTUIBin)
 	})
+}
+
+func buildForeignTUIAt(bin string) error {
+	// TestMain pins the module and build caches. Keep Go's remaining state
+	// with this binary, not in the HOME of whichever test is running.
+	dir := filepath.Dir(bin)
+	cmd := exec.Command("go", "build", "-o", bin, "../../cmd/agent-deck")
+	cmd.Env = append(cmd.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+filepath.Join(dir, ".config"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, out)
+	}
+	return nil
+}
+
+// The background build can start while a test has replaced HOME. Go must
+// not leave telemetry files behind as that test removes its temporary home.
+func TestForeignTUIBuildIsolatesCaseHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	if err := buildForeignTUIAt(filepath.Join(t.TempDir(), "agent-deck")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("build wrote to case home: %v (error: %v)", entries, err)
+	}
 }
 
 // foreignTUIBinary returns the shared agent-deck binary, waiting for the
