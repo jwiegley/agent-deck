@@ -92,6 +92,9 @@ func TestObservedIdleRowDecidedBeforeLifecycleCommitIsDropped(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			inst := newIssue2361Instance(t, "test-ack-observed-lifecycle")
 			inst.Status = StatusWaiting
+			// The fixture starts tmux directly. Give Kill the same ownership
+			// proof a normal launch publishes before the observed row races it.
+			require.NoError(t, stampRuntimeCandidate(inst.tmuxSession, inst.RuntimeState(), "claude", inst.ClaudeSessionID))
 			inst.tmuxSession.ResetAcknowledged()
 			release := holdTmuxLockWithRespawn(t, inst)
 
@@ -111,14 +114,14 @@ func TestObservedIdleRowDecidedBeforeLifecycleCommitIsDropped(t *testing.T) {
 			if tc.parks {
 				waitParkedOnTmuxLock(t, 2)
 			} else {
+				commitStarted = false // cleanup must not drain this result twice if the assertion fails
 				require.NoError(t, <-committed)
-				commitStarted = false
 			}
 			release()
 			<-observed
 			if commitStarted {
-				require.NoError(t, <-committed)
 				commitStarted = false
+				require.NoError(t, <-committed)
 			}
 
 			require.NotEqual(t, StatusIdle, inst.GetStatusThreadSafe(), "the row decided before the commit published idle over it")
@@ -180,6 +183,31 @@ func TestLocalVisitBoundToItsPane(t *testing.T) {
 		}
 		require.LessOrEqual(t, attempts.Load(), int32(10), "the local visit retried without a small bound")
 	})
+}
+
+func TestVisitDoesNotCrossRuntimeAdoption(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		name := "same tmux name"
+		if rename {
+			name = "new tmux name"
+		}
+		t.Run(name, func(t *testing.T) {
+			inst := newIssue2361Instance(t, "test-ack-adopt")
+			original := inst.tmuxSession
+			t.Cleanup(func() { inst.rebindTmuxSession(original) })
+			inst.Status = StatusWaiting
+			inst.tmuxSession.ResetAcknowledged()
+			next := inst.RuntimeState()
+			next.Generation++
+			if rename {
+				next.TmuxSession += "-replacement"
+			}
+			setMarkSeenHook(t, func() { require.True(t, inst.ApplyRuntimeState(next)) })
+			inst.AcknowledgeVisit()
+			require.True(t, inst.AcknowledgedAt().IsZero(), "visit to predecessor stamped new generation")
+			require.False(t, inst.tmuxSession.IsAcknowledged())
+		})
+	}
 }
 
 func setMarkSeenHook(t *testing.T, f func()) {

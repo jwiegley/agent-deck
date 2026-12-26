@@ -2117,7 +2117,12 @@ func readHookStatusFile(instanceID string) *HookStatus {
 		PiSettledAt:              raw.PiSettledAt,
 		Settles:                  raw.Settles,
 		PiRunID:                  raw.PiRunID,
-		PiOrphanRuns:             orphanArray(raw.PiOrphanRuns), PiOrphanCount:            min(len(raw.PiOrphanRuns), PiOrphanRunsMax), ReceivedAt:     receivedAtFromNS(raw.ReceivedAtNS), PriorWaitingAt: receivedAtFromNS(raw.PriorWaitingNS), TurnSeq:        raw.TurnSeq, Fingerprint:              hookStatusSourceFingerprint(data),
+		PiOrphanRuns:             orphanArray(raw.PiOrphanRuns),
+		PiOrphanCount:            min(len(raw.PiOrphanRuns), PiOrphanRunsMax),
+		ReceivedAt:               receivedAtFromNS(raw.ReceivedAtNS),
+		PriorWaitingAt:           receivedAtFromNS(raw.PriorWaitingNS),
+		TurnSeq:                  raw.TurnSeq,
+		Fingerprint:              hookStatusSourceFingerprint(data),
 	}
 	// Only the host writer can vouch for a send. A sandbox controls its
 	// own scoped hook file and must not choose another session to wake.

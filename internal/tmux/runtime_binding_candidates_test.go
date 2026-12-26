@@ -587,11 +587,11 @@ func trackRuntimeGenerationEscalationsForTest(t *testing.T) (wait func()) {
 	t.Helper()
 	var escalations sync.WaitGroup
 	launch := runtimeGenerationEscalationGoFn
-	runtimeGenerationEscalationGoFn = func(escalate func()) {
+	runtimeGenerationEscalationGoFn = func(s *Session, escalate func(context.Context)) {
 		escalations.Add(1)
-		launch(func() {
+		launch(s, func(ctx context.Context) {
 			defer escalations.Done()
-			escalate()
+			escalate(ctx)
 		})
 	}
 	t.Cleanup(func() {

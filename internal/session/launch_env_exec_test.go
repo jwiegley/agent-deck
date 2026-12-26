@@ -88,7 +88,12 @@ func newLaunchEnvRigOn(t *testing.T, shell, setup, tool string, server map[strin
 	require.NoError(t, os.Symlink(shellPath, link))
 	t.Setenv("SHELL", link)
 	t.Setenv("TERM", "xterm")
-	require.NoError(t, os.WriteFile(filepath.Join(r.home, ".zshrc"), nil, 0o600)) // no first-run dialog
+	// A login shell may replace PATH in /etc/profile. Put the fixture tools
+	// back on PATH after that, without overriding any environment under test.
+	profile := []byte("export PATH=" + shellQuote(bin) + ":\"$PATH\"\n")
+	for _, name := range []string{".profile", ".bashrc", ".zshrc"} {
+		require.NoError(t, os.WriteFile(filepath.Join(r.home, name), profile, 0o600))
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(r.home, "user.env"), []byte("export PLAIN_KEY=user-file\nexport USER_FILE=yes\n"), 0o600))
 	// Keep fish from building man page completions on its first start.
 	require.NoError(t, os.MkdirAll(filepath.Join(r.home, ".local/share/fish/generated_completions"), 0o755))

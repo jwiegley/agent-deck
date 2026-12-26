@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -327,12 +328,19 @@ func ProcessIdentityMatches(identity ProcessIdentity) bool {
 // only when the platform can bind it to that exact process lifetime. If the
 // PID was recycled, identity is indeterminate, or identity-bound signaling is
 // unavailable, no signal is sent. Unverified death is returned as an error.
-func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTiming) (result error) {
+func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTiming) error {
+	return reapProcessIdentities(context.Background(), identities, timing)
+}
+
+func reapProcessIdentities(ctx context.Context, identities []ProcessIdentity, timing ProcessReapTiming) (result error) {
 	if len(identities) == 0 {
 		return nil
 	}
 	defer CloseProcessIdentities(identities)
 	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
 		var unverified []int
 		for _, identity := range identities {
 			alive, err := processIdentityAliveFn(identity)
@@ -348,8 +356,8 @@ func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTimin
 		}
 		result = errors.Join(result, processReapResult(unverified))
 	}()
-	if timing.InitialGrace > 0 {
-		time.Sleep(timing.InitialGrace)
+	if timing.InitialGrace > 0 && !sleepContext(ctx, timing.InitialGrace) {
+		return ctx.Err()
 	}
 	unsupportedSignalWarned := false
 	logSignalError := func(event string, identity ProcessIdentity, err error) {
@@ -371,6 +379,9 @@ func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTimin
 	for _, identity := range identities {
 		// Keep the identity check immediately adjacent to the destructive
 		// signal. A command-name allowlist is intentionally not involved.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		signaled, err := signalProcessIfCurrent(identity, syscall.SIGTERM)
 		if err != nil {
 			logSignalError("process_sigterm_failed", identity, err)
@@ -384,8 +395,8 @@ func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTimin
 	if len(termed) == 0 {
 		return
 	}
-	if timing.TermGrace > 0 {
-		time.Sleep(timing.TermGrace)
+	if timing.TermGrace > 0 && !sleepContext(ctx, timing.TermGrace) {
+		return ctx.Err()
 	}
 
 	killed := make([]ProcessIdentity, 0, len(termed))
@@ -393,6 +404,9 @@ func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTimin
 		// Revalidate independently of the TERM-stage result: the original
 		// process can exit and its numeric PID can be reused during the grace
 		// window.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		signaled, err := signalProcessIfCurrent(identity, syscall.SIGKILL)
 		if err != nil {
 			logSignalError("process_sigkill_failed", identity, err)
@@ -432,6 +446,8 @@ func ReapProcessIdentities(identities []ProcessIdentity, timing ProcessReapTimin
 				slog.Any("pids", pids), slog.Duration("waited", timing.KillWait))
 			return
 		}
-		time.Sleep(pollInterval)
+		if !sleepContext(ctx, pollInterval) {
+			return ctx.Err()
+		}
 	}
 }

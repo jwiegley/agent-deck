@@ -95,7 +95,7 @@ var (
 	// escalation off the caller's path. The escalation outlives the respawn
 	// by its retry delay and reap grace while it reads the process-tree and
 	// process-identity seams, so tests wrap this to wait for it.
-	runtimeGenerationEscalationGoFn = func(escalate func()) { go escalate() }
+	runtimeGenerationEscalationGoFn = (*Session).startEscalation
 	runtimeCleanupStampFn           = func(session *Session, args ...string) error {
 		return session.runBoundedMutation(args...)
 	}
@@ -584,6 +584,7 @@ func runtimeCleanupLocalOptionMarker(sessionID, option string) string {
 // this call so Agent Deck cannot restamp the candidate between its local-option
 // read and the tmux conditional.
 func KillRuntimeGenerationCandidate(candidate RuntimeGenerationCandidate, wait bool) error {
+	defer noteSessionStateChanged(candidate.SocketName)
 	condition, err := runtimeGenerationCandidateCondition(candidate)
 	if err != nil {
 		return err
@@ -734,7 +735,7 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 	respawnArgs := []string{"respawn-pane", "-k", "-t", candidate.PaneID}
 	fixedArgs := len(respawnArgs)
 	if command != "" {
-		wrapped, wrapErr := wrapRespawnCommand(command)
+		wrapped, wrapErr := session.respawnProcessArgs(command)
 		if wrapErr != nil {
 			return wrapErr
 		}
@@ -744,6 +745,7 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 		return err
 	}
 
+	defer noteSessionStateChanged(candidate.SocketName)
 	session.invalidateCache()
 	// Every probe of the pane, the escalation's retry included, resolves it by
 	// its immutable ID through the same seam.
@@ -776,6 +778,7 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 	// The process-tree capture above and the probes below stay outside the
 	// lock; the conditional itself never takes session.mu.
 	session.mu.Lock()
+	session.bumpAckPaneLocked()
 	session.logRespawnMutations(respawnLog, mutations, fixedArgs)
 	if err := executeRuntimeGenerationRespawn(candidate, condition, mutations); err != nil {
 		session.mu.Unlock()
@@ -800,8 +803,8 @@ func RespawnRuntimeGenerationCandidate(session *Session, candidate RuntimeGenera
 	// As in Session.RespawnPane, a failed probe is retried with the same
 	// pane-ID probe. The retry's tree is the set the escalation spares, and by
 	// then the mutable name may resolve to a same-name replacement.
-	runtimeGenerationEscalationGoFn(func() {
-		session.escalateAfterRespawnTarget(oldIdentities, newPIDs, newTreeErr, probeTree)
+	runtimeGenerationEscalationGoFn(session, func(ctx context.Context) {
+		session.escalateAfterRespawnTarget(ctx, oldIdentities, newPIDs, newTreeErr, probeTree)
 	})
 	// A control-mode client is attached to the session, not to the pane process,
 	// so respawn-pane does not require reconnecting it. More importantly, a

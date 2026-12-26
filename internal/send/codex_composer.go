@@ -54,7 +54,7 @@ func codexComposer(raw string, strip func(string) string, inputOnly bool) (strin
 	rawRows := strings.Split(raw, "\n")
 	rows := strings.Split(strip(raw), "\n")
 
-	start, glyph := codexComposerRow(rows)
+	start, glyph := CodexComposerRow(rows)
 	if start < 0 {
 		return "", false
 	}
@@ -123,12 +123,12 @@ func codexFooterRows(rows []string) bool {
 	return n > 0 && n <= 3
 }
 
-// codexComposerRow finds the composer's input row in ANSI-stripped rows and
+// CodexComposerRow finds the composer's input row in ANSI-stripped rows and
 // the glyph that opens it: the last column-0 "»" row (Codex 0.167 and later),
 // else the last "›" row (Codex 0.15x, where the echoed messages and the
 // composer share the glyph and the composer is the bottom-most). On 0.167 the
 // last "›" row is the newest echoed message, which must never read as a draft.
-func codexComposerRow(rows []string) (int, string) {
+func CodexComposerRow(rows []string) (int, string) {
 	for _, glyph := range []string{codexComposerGlyph, codexPromptGlyph} {
 		for i := len(rows) - 1; i >= 0; i-- {
 			if strings.HasPrefix(rows[i], glyph) {

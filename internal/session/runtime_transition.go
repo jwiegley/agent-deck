@@ -162,20 +162,19 @@ func (i *Instance) mergeReloaded(loaded *Instance, mergeMetadata, mergeRuntime b
 		i.storageSnapshot = incomingStorageSnapshot
 		// The stored visit time only moves forward (noteVisit): a reload
 		// brings a newer visit another process recorded, never an older one.
-		if loaded.acknowledgedAt.After(i.acknowledgedAt) {
-			i.acknowledgedAt = loaded.acknowledgedAt
-		}
+		i.noteVisit(loaded.lastVisit())
 		if toolChanged {
 			// The physical pane can be unchanged while its declared tool is
 			// corrected. Its old wrapper still contains the previous command,
 			// tool detection and environment caches; a status poll would otherwise
 			// restore the old tool. Reconnect lazily without touching the pane.
+			retireTmuxBinding(i.tmuxSession)
 			i.tmuxSession = nil
 			i.adoptRuntimeStateLocked(current)
 			i.hookStatus = ""
 			i.hookEvent = ""
 			i.hookSessionID = ""
-			i.hookLastUpdate = time.Time{}
+			i.hookLastUpdate, i.hookReceivedAt, i.hookPriorWaitingAt = time.Time{}, time.Time{}, time.Time{}
 			i.hookFingerprint = HookStatusFingerprint{}
 			i.validatedHookBindings = nil
 		} else if i.tmuxSession != nil {
@@ -742,6 +741,9 @@ func (i *Instance) adoptRuntimeState(state statedb.RuntimeState) {
 
 func (i *Instance) adoptRuntimeStateLocked(state statedb.RuntimeState) {
 	if !samePhysicalRuntime(i.runtimeStateSnapshotLocked(), state) {
+		// A respawn can reuse both the tmux name and wrapper. A visit
+		// decided on the previous generation must not mark this one seen.
+		retireTmuxBinding(i.tmuxSession)
 		i.LaunchedTool = ""
 		i.PiSocketExported = false
 	}
@@ -822,6 +824,7 @@ func (i *Instance) refreshKeptTmuxWrapperLocked() {
 		next.LaunchInUserScope = sess.LaunchInUserScope
 		next.LaunchAs = sess.LaunchAs
 		next.WorkDirIsPlaceholder = sess.WorkDirIsPlaceholder
+		retireTmuxBinding(sess)
 		i.tmuxSession = next
 		return
 	}

@@ -386,7 +386,7 @@ func (i *Instance) clearRejectedCodexHookLocked(sessionID string) {
 		return
 	}
 	i.hookStatus, i.hookEvent, i.hookSessionID = "", "", ""
-	i.hookLastUpdate = time.Time{}
+	i.hookLastUpdate, i.hookReceivedAt, i.hookPriorWaitingAt = time.Time{}, time.Time{}, time.Time{}
 	i.hookFingerprint = HookStatusFingerprint{}
 	i.codexStartedGeneration, i.codexCompletedGeneration = "", ""
 	i.codexStartedSessionID, i.codexCompletedSessionID = "", ""

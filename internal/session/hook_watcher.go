@@ -741,7 +741,11 @@ func (w *StatusFileWatcher) scanDirEntriesInto(out map[string]*HookStatus, dir s
 			PiSettledAt:              raw.PiSettledAt,
 			Settles:                  raw.Settles,
 			PiRunID:                  raw.PiRunID,
-			PiOrphanRuns:             orphanArray(raw.PiOrphanRuns), PiOrphanCount:            min(len(raw.PiOrphanRuns), PiOrphanRunsMax), ReceivedAt:     receivedAtFromNS(raw.ReceivedAtNS), PriorWaitingAt: receivedAtFromNS(raw.PriorWaitingNS), Fingerprint:              hookStatusSourceFingerprint(data),
+			PiOrphanRuns:             orphanArray(raw.PiOrphanRuns),
+			PiOrphanCount:            min(len(raw.PiOrphanRuns), PiOrphanRunsMax),
+			ReceivedAt:               receivedAtFromNS(raw.ReceivedAtNS),
+			PriorWaitingAt:           receivedAtFromNS(raw.PriorWaitingNS),
+			Fingerprint:              hookStatusSourceFingerprint(data),
 		}
 		maskConsumedCodexCompletion(instanceID, hookStatus)
 		out[instanceID] = hookStatus
@@ -952,7 +956,11 @@ func (w *StatusFileWatcher) processFile(filePath string) {
 		PiSettledAt:              status.PiSettledAt,
 		Settles:                  status.Settles,
 		PiRunID:                  status.PiRunID,
-		PiOrphanRuns:             orphanArray(status.PiOrphanRuns), PiOrphanCount:            min(len(status.PiOrphanRuns), PiOrphanRunsMax), ReceivedAt:     receivedAtFromNS(status.ReceivedAtNS), PriorWaitingAt: receivedAtFromNS(status.PriorWaitingNS), Fingerprint:              hookStatusSourceFingerprint(data),
+		PiOrphanRuns:             orphanArray(status.PiOrphanRuns),
+		PiOrphanCount:            min(len(status.PiOrphanRuns), PiOrphanRunsMax),
+		ReceivedAt:               receivedAtFromNS(status.ReceivedAtNS),
+		PriorWaitingAt:           receivedAtFromNS(status.PriorWaitingNS),
+		Fingerprint:              hookStatusSourceFingerprint(data),
 	}
 	maskConsumedCodexCompletion(instanceID, hookStatus)
 

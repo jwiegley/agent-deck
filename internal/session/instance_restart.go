@@ -651,7 +651,6 @@ func (i *Instance) killInternalLocked(selection RuntimeSelection, sync, deleteRo
 	i.mu.Lock()
 	if i.RuntimeGeneration == expected.Generation {
 		i.Status = StatusStopped
-		i.stopRevision++
 		i.bumpAckLifecycleLocked()
 		i.StatusRevision = expected.StatusRevision
 		// A deliberate stop releases an auth hold; the next start is an

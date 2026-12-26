@@ -671,7 +671,7 @@ func (i *Instance) clearHookStatus(keepCleanExit bool) (kept bool) {
 	// after. Fold it into the durable last-activity record first.
 	i.noteAgentActivityLocked(i.hookLastUpdate)
 	i.hookStatus = ""
-	i.hookLastUpdate, i.hookPriorWaitingAt = time.Time{}, time.Time{}
+	i.hookLastUpdate, i.hookReceivedAt, i.hookPriorWaitingAt = time.Time{}, time.Time{}, time.Time{}
 	i.hookFingerprint = HookStatusFingerprint{}
 	i.validatedHookBindings = nil
 	i.mu.Unlock()

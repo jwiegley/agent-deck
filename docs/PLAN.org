@@ -1291,6 +1291,24 @@ Found during Task 5 of the conductor-setup-safe-reinstall plan. internal/update'
 ]
 #+end_src
 
+* DONE [#C] Rebase fork runtime and launch behavior onto Agent Deck v1.16.48
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-quh
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-26 Sat 01:00]
+:MODIFIED: [2026-12-26 Sat 01:20]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-26 Sat 01:20]
+:CLOSE_REASON: Replayed all 123 fork commits onto v1.16.48. Docker runtime adoption, respawn, environment and composer cases passed after reconciliation. Publication remains subject to full gates.
+:SOURCE_REPO: feature-agent-deck-upgrade-v1.16.48
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck/.worktrees/feature-agent-deck-upgrade-v1.16.48
+:ORIGINAL_SIZE: 0
+:END:
+
+Reconcile 123 fork commits with v1.16.48, retain upstream fixes and fork ownership invariants, and verify before publication under the confirmed goal.
+
 * DONE [#C] Upgrade fork to Agent Deck v1.16.39
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17

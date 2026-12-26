@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -193,9 +195,10 @@ func TestSessionEscalation_StopCancelsPromptly(t *testing.T) {
 
 	s := deadSessionForEscalation()
 	entered := make(chan struct{})
+	identities := captureIdentitiesForTest(t, pid)
 	s.startEscalation(func(ctx context.Context) {
 		close(entered)
-		s.ensureProcessesDeadContext(ctx, []int{pid}, []int{os.Getpid()})
+		s.ensureProcessesDeadContext(ctx, identities, []int{os.Getpid()})
 	})
 	<-entered
 
@@ -262,8 +265,10 @@ func TestRespawnEscalation_SurvivesFollowupKillOrRespawn(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = syscall.Kill(stubbornPID, syscall.SIGKILL) })
 
-			if ours, err := isOurProcess(stubbornPID); err != nil || !ours {
-				t.Fatalf("setup: stubborn PID %d not classified as ours (ours=%v err=%v)", stubbornPID, ours, err)
+			identities := captureIdentitiesForTest(t, stubbornPID)
+			defer CloseProcessIdentities(identities)
+			if !ProcessIdentityMatches(identities[0]) {
+				t.Fatalf("setup: stubborn PID %d lacks a stable process identity", stubbornPID)
 			}
 
 			if err := s.RespawnPane("sleep 30"); err != nil {

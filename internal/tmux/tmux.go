@@ -2393,7 +2393,7 @@ func (s *Session) Kill() error {
 	if len(oldIdentities) > 0 {
 		identitiesOwned = false
 		s.startEscalation(func(ctx context.Context) {
-			s.ensureProcessesDead(oldIdentities, nil)
+			s.ensureProcessesDeadContext(ctx, oldIdentities, nil)
 		})
 	}
 
@@ -2592,6 +2592,94 @@ func parsePanePID(out []byte, err error) (int, error) {
 	return pid, nil
 }
 
+// escalationGroup tracks in-flight background reap goroutines so tests can
+// stop and drain them without sleeping. Production never cancels a reap:
+// every Kill or RespawnPane escalation runs to completion so a SIGHUP-immune
+// survivor reparented out of the pane is never orphaned by a later respawn
+// or kill.
+type escalationGroup struct {
+	mu     sync.Mutex
+	nextID uint64
+	active map[uint64]context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+func (g *escalationGroup) add(cancel context.CancelFunc) func() {
+	g.mu.Lock()
+	g.nextID++
+	id := g.nextID
+	if g.active == nil {
+		g.active = make(map[uint64]context.CancelFunc)
+	}
+	g.active[id] = cancel
+	g.wg.Add(1)
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		delete(g.active, id)
+		g.mu.Unlock()
+		g.wg.Done()
+	}
+}
+
+func (g *escalationGroup) stop() {
+	g.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(g.active))
+	for _, cancel := range g.active {
+		cancels = append(cancels, cancel)
+	}
+	g.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	g.wg.Wait()
+}
+
+var backgroundEscalations escalationGroup
+
+// startEscalation launches a tracked background escalation owned by s without
+// cancelling any earlier escalation on s.
+func (s *Session) startEscalation(fn func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	doneSession := s.escalations.add(cancel)
+	donePkg := backgroundEscalations.add(cancel)
+	go func() {
+		defer func() {
+			cancel()
+			donePkg()
+			doneSession()
+		}()
+		fn(ctx)
+	}()
+}
+
+// stopEscalation cancels and drains in-flight background escalations started by
+// s. For tests only.
+func (s *Session) stopEscalation() {
+	s.escalations.stop()
+}
+
+// stopAllEscalations cancels and drains every in-flight background escalation
+// in the package. For tests only.
+func stopAllEscalations() {
+	backgroundEscalations.stop()
+}
+
+// sleepContext sleeps for d or returns false early when ctx is cancelled.
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
 // ensureProcessesDead reaps identities captured before a tmux mutation. On
 // Linux it escalates from SIGTERM to SIGKILL through the same retained pidfd
 // used for the final pre-mutation liveness proof.
@@ -2601,6 +2689,10 @@ func parsePanePID(out []byte, err error) (int, error) {
 // handle is the authoritative PID-reuse defense; a command-name allowlist is
 // not.
 func (s *Session) ensureProcessesDead(oldIdentities []ProcessIdentity, newPIDs []int) {
+	s.ensureProcessesDeadContext(context.Background(), oldIdentities, newPIDs)
+}
+
+func (s *Session) ensureProcessesDeadContext(ctx context.Context, oldIdentities []ProcessIdentity, newPIDs []int) {
 	if len(oldIdentities) == 0 {
 		return
 	}
@@ -2618,7 +2710,7 @@ func (s *Session) ensureProcessesDead(oldIdentities []ProcessIdentity, newPIDs [
 		}
 		reap = append(reap, identity)
 	}
-	if err := ReapProcessIdentities(reap, ProcessReapTiming{
+	if err := reapProcessIdentities(ctx, reap, ProcessReapTiming{
 		InitialGrace: 500 * time.Millisecond,
 		TermGrace:    time.Second,
 	}); err != nil {
@@ -2656,7 +2748,7 @@ const respawnPanePIDRetryDelay = 500 * time.Millisecond
 // visible in `ps` over destroying live work on a guess, with no warning and no
 // recovery.
 func (s *Session) escalateAfterRespawn(oldIdentities []ProcessIdentity, newPIDs []int, probeErr error) {
-	s.escalateAfterRespawnTarget(oldIdentities, newPIDs, probeErr, func() ([]int, error) {
+	s.escalateAfterRespawnTarget(context.Background(), oldIdentities, newPIDs, probeErr, func() ([]int, error) {
 		_, pids, err := s.paneProcessTree()
 		return pids, err
 	})
@@ -2670,13 +2762,16 @@ func (s *Session) escalateAfterRespawn(oldIdentities []ProcessIdentity, newPIDs 
 // Session.RespawnPane and RespawnRuntimeGenerationCandidate pass their probe
 // of the immutable pane ID they respawned; escalateAfterRespawn passes
 // upstream's by-name probe (s.paneProcessTree).
-func (s *Session) escalateAfterRespawnTarget(oldIdentities []ProcessIdentity, newPIDs []int, probeErr error, reprobe func() ([]int, error)) {
+func (s *Session) escalateAfterRespawnTarget(ctx context.Context, oldIdentities []ProcessIdentity, newPIDs []int, probeErr error, reprobe func() ([]int, error)) {
 	if len(oldIdentities) == 0 {
 		return
 	}
 
 	if probeErr != nil {
-		time.Sleep(respawnPanePIDRetryDelay)
+		if !sleepContext(ctx, respawnPanePIDRetryDelay) {
+			CloseProcessIdentities(oldIdentities)
+			return
+		}
 		retryPIDs, retryErr := reprobe()
 		if retryErr != nil {
 			respawnLog.Warn("respawn_escalation_skipped_unknown_pane_pid",
@@ -2690,7 +2785,7 @@ func (s *Session) escalateAfterRespawnTarget(oldIdentities []ProcessIdentity, ne
 		newPIDs = retryPIDs
 	}
 
-	s.ensureProcessesDead(oldIdentities, newPIDs)
+	s.ensureProcessesDeadContext(ctx, oldIdentities, newPIDs)
 }
 
 // RespawnPane kills the current process in the pane and starts a new command.
@@ -2732,11 +2827,10 @@ func (s *Session) RespawnPane(command string) error {
 	args := []string{"respawn-pane", "-k", "-t", target.PaneID}
 	fixedArgs := len(args)
 	if command != "" {
-		wrapped, wrapErr := wrapRespawnCommand(s.withInheritNotice(command))
+		wrapped, wrapErr := s.respawnProcessArgs(command)
 		if wrapErr != nil {
 			return wrapErr
 		}
-		wrapped = append(s.dropInheritedArgs(), wrapped...)
 		// Deliver as separate argv tokens (bash, -lc, command) so tmux
 		// execvp()s bash directly as the new pane leader instead of routing
 		// the restart command through the server default-shell. Same #1567 /
@@ -2788,14 +2882,24 @@ func (s *Session) RespawnPane(command string) error {
 	// Verify old processes are dead; escalate to SIGKILL if needed
 	// Run in background so RespawnPane returns quickly
 	identitiesOwned = false
-	s.startEscalation(func(ctx context.Context) {
-		s.escalateAfterRespawnTarget(oldIdentities, newPIDs, newTreeErr, probeNewTree)
+	runtimeGenerationEscalationGoFn(s, func(ctx context.Context) {
+		s.escalateAfterRespawnTarget(ctx, oldIdentities, newPIDs, newTreeErr, probeNewTree)
 	})
 
 	// A control-mode client is attached to the session rather than the pane
 	// process; reconnecting via a mutable name could attach to a replacement.
 
 	return nil
+}
+
+// respawnProcessArgs applies the launch environment policy to both ordinary
+// and generation-bound pane replacements, before the login shell starts.
+func (s *Session) respawnProcessArgs(command string) ([]string, error) {
+	wrapped, err := wrapRespawnCommand(s.withInheritNotice(command))
+	if err != nil {
+		return nil, err
+	}
+	return append(s.dropInheritedArgs(), wrapped...), nil
 }
 
 // wrapRespawnCommand returns the argv tokens ({bash, -lc, command}) that

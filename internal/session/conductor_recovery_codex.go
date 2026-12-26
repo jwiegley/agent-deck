@@ -8,8 +8,6 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
-const codexComposerGlyph = "›"
-
 // conductorRecoveryReader reads the composer of the conductor's tool.
 func conductorRecoveryReader(tool string) send.ComposerDraftReader {
 	if IsCodexCompatible(tool) {
@@ -29,13 +27,10 @@ func conductorRecoveryReader(tool string) send.ComposerDraftReader {
 func codexComposerIsBody(raw, message string) bool {
 	rawRows := strings.Split(strings.TrimRight(raw, " \t\r\n"), "\n")
 	rows := make([]string, len(rawRows))
-	prompt := -1
 	for i, r := range rawRows {
 		rows[i] = tmux.StripANSI(r)
-		if strings.HasPrefix(rows[i], codexComposerGlyph) {
-			prompt = i
-		}
 	}
+	prompt, glyph := send.CodexComposerRow(rows)
 	if prompt < 0 {
 		return false
 	}
@@ -43,13 +38,13 @@ func codexComposerIsBody(raw, message string) bool {
 	want := compact(message)
 	holds := func(input []string) bool {
 		for _, r := range input[1:] {
-			// Codex indents every row it wraps; a shell with a "›" prompt
-			// does not.
-			if strings.TrimSpace(r) != "" && !strings.HasPrefix(r, "  ") {
+			// The legacy prompt can be a shell; require indented continuation
+			// rows there. A live » composer may wrap flush with column zero.
+			if glyph == "›" && strings.TrimSpace(r) != "" && !strings.HasPrefix(r, "  ") {
 				return false
 			}
 		}
-		return compact(strings.TrimPrefix(strings.Join(input, "\n"), codexComposerGlyph)) == want
+		return compact(strings.TrimPrefix(strings.Join(input, "\n"), glyph)) == want
 	}
 	// CodexPlainComposer blanks the two lines and nothing else.
 	plain := strings.Split(tmux.CodexPlainComposer(strings.Join(rawRows, "\n")), "\n")

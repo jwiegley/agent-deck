@@ -762,9 +762,6 @@ type Instance struct {
 	tmuxSession              *tmux.Session // Internal tmux session
 	conductorRecoveryWarning string        // protected by mu; latest spawn only
 	firstMessageWarning      string        // protected by mu; latest spawn only (confirmFirstMessage)
-	// Database that last loaded or saved this instance. Restart bookkeeping must
-	// return to that profile instead of whichever database is process-global.
-	restartDB atomic.Pointer[statedb.StateDB]
 	// owningDB is the profile database that loaded or saved this instance.
 	// Restart durability must not depend on the process-global DB: CLI/MCP/plugin
 	// paths can restart immediately after a profile load, before main installs it.
@@ -830,7 +827,6 @@ type Instance struct {
 	acknowledgedAt              time.Time   // When the user last marked this session seen (from SQLite on load)
 	acknowledgedAtExact         bool        // acknowledgedAt is a visit in this process (ns), not one read back (ms)
 	visitMu                     sync.Mutex  // Guards acknowledgedAt(Exact), not mu: a visit publishes its time inside its mark write (noteVisit). A leaf lock
-	linkedClaudeSessionID       string      // Last Claude id confirmClaudeSessionLink wrote a session_links row for
 	skipRecoveryTurn            bool        // SkipConductorRecoveryTurn: the next spawn sends no recovery turn
 	restartReason               string      // SetRestartReason: why the next restart happens, for its resume note
 	launchesFresh               atomic.Bool // the Claude command last built starts a new conversation (#2954, fresh_start.go)
@@ -3193,9 +3189,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 	if pass.IsCodexCompatible(i.Tool) && i.hookSessionID != "" &&
 		(i.shouldRejectCodexSubagentRebind(i.hookSessionID) ||
 			i.shouldRejectCodexUnbackedTurnEnd(i.hookSessionID, i.hookEvent)) {
-		i.hookStatus, i.hookEvent, i.hookSessionID = "", "", ""
-		i.hookLastUpdate, i.hookPriorWaitingAt = time.Time{}, time.Time{}
-		i.hookFingerprint = HookStatusFingerprint{}
+		i.clearRejectedCodexHookLocked(i.hookSessionID)
 	}
 
 	// Issue #2853: the pane exists here, so a "dead" hook (SessionEnd) from
@@ -3385,7 +3379,7 @@ func (i *Instance) probeStatusCandidate(ctx context.Context, observed statedb.Ru
 				case menuOpen:
 					// An open menu needs an answer: the seen mark never
 					// hides it (a resumed pane can open one with no hook).
-					i.Status = StatusWaiting
+					candidate = StatusWaiting
 				case i.tmuxSession != nil && i.tmuxSession.IsAcknowledged():
 					// Check acknowledgment: orange (waiting) vs gray (idle).
 					// Acknowledge() is called when user attaches to a session.
@@ -3785,7 +3779,7 @@ func (i *Instance) refreshStatusMetadataIfCurrent(committed statedb.RuntimeState
 		i.UpdateOpenCodeSession()
 	}
 	if pass.IsAntigravityCompatible(tool) {
-		i.UpdateAntigravitySession()
+		i.updateAntigravitySession(pass)
 	}
 	if tool == "devin" && !i.devinSessionRecorded() {
 		i.UpdateDevinSession()

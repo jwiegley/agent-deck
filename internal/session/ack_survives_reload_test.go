@@ -1298,8 +1298,9 @@ func holdTmuxLockWithRespawn(t *testing.T, inst *Instance) (release func()) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	started, gate := filepath.Join(dir, "started"), filepath.Join(dir, "release")
-	shim := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = respawn-pane ]; then\n    : > '" + started +
-		"'\n    while [ ! -f '" + gate + "' ]; do sleep 0.01; done\n  fi\ndone\nexec '" + realTmux + "' \"$@\"\n"
+	// The fork runs respawn-pane inside the immutable-target if-shell branch.
+	shim := "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in respawn-pane|*\"'respawn-pane' \"*)\n    : > '" + started +
+		"'\n    while [ ! -f '" + gate + "' ]; do sleep 0.01; done\n    ;;\n  esac\ndone\nexec '" + realTmux + "' \"$@\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
