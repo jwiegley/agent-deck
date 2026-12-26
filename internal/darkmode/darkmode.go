@@ -19,8 +19,3 @@ func IsDarkMode() (bool, error) { return isDarkMode() }
 // done. On Linux it uses a private no-autolaunch session bus connection; on
 // other platforms it delegates to dark-mode-go.
 func Watch(ctx context.Context) (<-chan bool, <-chan error, error) { return watchDarkMode(ctx) }
-
-// colorSchemeIsDark maps an org.freedesktop.appearance color-scheme value:
-// 0 no preference, 1 prefer dark, 2 prefer light. No preference counts as
-// dark, as it does in dark-mode-go.
-func colorSchemeIsDark(scheme uint32) bool { return scheme == 0 || scheme == 1 }

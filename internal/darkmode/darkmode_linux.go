@@ -132,6 +132,11 @@ func dialSessionBus(connectCtx, connCtx context.Context) (*dbus.Conn, error) {
 	return conn, nil
 }
 
+// colorSchemeIsDark maps an org.freedesktop.appearance color-scheme value:
+// 0 no preference, 1 prefer dark, 2 prefer light. No preference counts as
+// dark, as it does in dark-mode-go.
+func colorSchemeIsDark(scheme uint32) bool { return scheme == 0 || scheme == 1 }
+
 func isDarkMode() (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), detectTimeout)
 	defer cancel()
