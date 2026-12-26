@@ -772,16 +772,16 @@ func (i *Instance) hasEffectiveWrapper() bool {
 // overrides, and sets them on sess for status detection and tool auto-detection.
 // Works for ALL tools: built-in (claude, gemini, opencode, codex) and custom.
 // sess is i's wrapper, or one configureTmuxWrapperLocked prepares for it; only
-// i.Tool is read.
+// the prepared wrapper receives the tool and command settings.
 func (i *Instance) loadCustomPatternsFromConfig(sess *tmux.Session) {
 	if sess == nil {
 		return
 	}
 	sess.SetPreEnterDelay(preEnterDelayForTool(i.Tool))
 	sess.SetPasteOnly(pasteOnlyForTool(i.Tool))
-	i.tmuxSession.SetSubmitKey(submitKeyForTool(i.Tool))
-	i.tmuxSession.SetShellFallbackAgent(i.shellFallbackProgram())
-	i.tmuxSession.SetAgentPrograms(i.agentPrograms())
+	sess.SetSubmitKey(submitKeyForTool(i.Tool))
+	sess.SetShellFallbackAgent(i.shellFallbackProgram())
+	sess.SetAgentPrograms(i.agentPrograms())
 
 	// Merge built-in defaults with any user config overrides/extras
 	raw := MergeToolPatterns(i.Tool)
