@@ -257,6 +257,11 @@ func TestBuildHermesCommand_InjectsInstanceIDEnv(t *testing.T) {
 // Gateway health check tests
 // ---------------------------------------------------------------------------
 
+func configureHermesGateway(t *testing.T, endpoint string) {
+	t.Helper()
+	t.Cleanup(resetUserConfigCache(t, &UserConfig{Hermes: HermesSettings{GatewayURL: endpoint}}))
+}
+
 func TestIsHermesGatewayReachable_EmptyURL(t *testing.T) {
 	if IsHermesGatewayReachable("") {
 		t.Error("IsHermesGatewayReachable(\"\") = true, want false")
@@ -265,6 +270,7 @@ func TestIsHermesGatewayReachable_EmptyURL(t *testing.T) {
 
 func TestIsHermesGatewayReachable_InvalidURL(t *testing.T) {
 	// Port 1 almost certainly has no listener; the connection should be refused.
+	configureHermesGateway(t, "http://127.0.0.1:1")
 	if IsHermesGatewayReachable("http://127.0.0.1:1") {
 		t.Error("IsHermesGatewayReachable(\"http://127.0.0.1:1\") = true, want false")
 	}
@@ -276,6 +282,7 @@ func TestIsHermesGatewayReachable_ReachableServer(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	configureHermesGateway(t, srv.URL)
 	if !IsHermesGatewayReachable(srv.URL) {
 		t.Errorf("IsHermesGatewayReachable(%q) = false, want true (200 OK)", srv.URL)
 	}
@@ -287,8 +294,28 @@ func TestIsHermesGatewayReachable_ServerError(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	configureHermesGateway(t, srv.URL)
 	if IsHermesGatewayReachable(srv.URL) {
 		t.Errorf("IsHermesGatewayReachable(%q) = true, want false (500 >= 500 means unreachable)", srv.URL)
+	}
+}
+
+func TestIsHermesGatewayReachable_DoesNotProbeRedirectTarget(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("health check contacted redirect target")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer target.Close()
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer gateway.Close()
+	configureHermesGateway(t, gateway.URL)
+	if IsHermesGatewayReachable(target.URL) {
+		t.Error("unexpected destination should not be probed")
+	}
+	if !IsHermesGatewayReachable(gateway.URL) {
+		t.Error("the configured gateway answered with a redirect")
 	}
 }
 
@@ -298,6 +325,7 @@ func TestIsHermesGatewayReachable_ServerRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	configureHermesGateway(t, srv.URL)
 	if !IsHermesGatewayReachable(srv.URL) {
 		t.Errorf("IsHermesGatewayReachable(%q) = false, want true (302 < 500)", srv.URL)
 	}

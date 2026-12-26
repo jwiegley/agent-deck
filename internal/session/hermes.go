@@ -442,11 +442,29 @@ func (i *Instance) buildHermesCommand(baseCommand string) string {
 // HTTP request succeeds within timeout. Keeps existing process-alive logic
 // untouched; this augments status detection when gateway URL is available.
 func IsHermesGatewayReachable(gatewayURL string) bool {
-	if gatewayURL == "" {
+	// The caller's snapshot may be stale. Only the locally configured
+	// destination or the fixed discovery endpoint can authorize a probe.
+	endpoint := configuredHermesGatewayURL()
+	if endpoint == "" {
+		endpoint = hermesDefaultGatewayURL
+	}
+	if gatewayURL != endpoint {
 		return false
 	}
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := client.Get(gatewayURL)
+	// A redirect is already a response from that endpoint, not permission
+	// to probe another service.
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil || req.URL.Hostname() == "" || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+		return false
+	}
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -454,9 +472,8 @@ func IsHermesGatewayReachable(gatewayURL string) bool {
 	return resp.StatusCode < 500
 }
 
-// hermesDefaultGatewayPort is the port hermes gateway always listens on.
-// See gateway/platforms/api_server.py: DEFAULT_PORT = 8642.
-const hermesDefaultGatewayPort = 8642
+// Hermes discovery uses only the local API server (gateway/platforms/api_server.py).
+const hermesDefaultGatewayURL = "http://127.0.0.1:8642"
 
 // hermesGatewayStateFile is the JSON file hermes writes while its gateway is running.
 const hermesGatewayStateFile = "gateway_state.json"
@@ -490,9 +507,8 @@ func DiscoverHermesGatewayURL() string {
 	if !isHermesGatewayRunning() {
 		return ""
 	}
-	candidate := fmt.Sprintf("http://127.0.0.1:%d", hermesDefaultGatewayPort)
-	if IsHermesGatewayReachable(candidate) {
-		return candidate
+	if IsHermesGatewayReachable(hermesDefaultGatewayURL) {
+		return hermesDefaultGatewayURL
 	}
 	return ""
 }
@@ -502,13 +518,18 @@ func DiscoverHermesGatewayURL() string {
 // auto-discovery via DiscoverHermesGatewayURL so users who run the hermes
 // gateway get session health detection without any manual configuration.
 func GetHermesGatewayURL() string {
-	config, err := LoadUserConfig()
-	if err == nil && config != nil {
-		if url := strings.TrimSpace(config.Hermes.GatewayURL); url != "" {
-			return url
-		}
+	if url := configuredHermesGatewayURL(); url != "" {
+		return url
 	}
 	return DiscoverHermesGatewayURL()
+}
+
+func configuredHermesGatewayURL() string {
+	config, err := LoadUserConfig()
+	if err != nil || config == nil {
+		return ""
+	}
+	return strings.TrimSpace(config.Hermes.GatewayURL)
 }
 
 // moveOwnedSessionsFromAbandonedScope moves own-session records out of the

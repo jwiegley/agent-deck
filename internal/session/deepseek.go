@@ -202,13 +202,17 @@ var deepSeekIdentityTimeout = 3 * time.Second
 // us; re-execing it on every dialog open would be a visible cost for no answer.
 var deepSeekIdentityCache sync.Map // resolved path -> bool
 
-// deepSeekBinaryIsHarness reports whether the binary at path is DeepSeek Harness
+// deepSeekBinaryIsHarness reports whether the default binary on PATH is DeepSeek Harness
 // rather than some other program named dsh.
 //
 // Returns false when the binary cannot be run, times out, or prints help that
 // does not identify itself — "cannot confirm" is reported as "not it", because
 // the whole point is to stop agent-deck from launching an unidentified `dsh`.
-func deepSeekBinaryIsHarness(path string) bool {
+func deepSeekBinaryIsHarness() bool {
+	path, err := lookPathFn(deepSeekBinary)
+	if err != nil {
+		return false
+	}
 	if cached, ok := deepSeekIdentityCache.Load(path); ok {
 		return cached.(bool)
 	}
@@ -241,11 +245,7 @@ func DeepSeekInstalled(command string) bool {
 	if trimmed != deepSeekBinary {
 		return probeInstalled(trimmed)
 	}
-	path, err := lookPathFn(trimmed)
-	if err != nil {
-		return false
-	}
-	return deepSeekBinaryIsHarness(path)
+	return deepSeekBinaryIsHarness()
 }
 
 // defaultDeepSeekHome returns ~/.dsh, the upstream default when $DSH_HOME is
