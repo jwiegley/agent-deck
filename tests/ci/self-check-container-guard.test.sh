@@ -71,11 +71,38 @@ func TestF(t *testing.T) {
 	}
 }
 EOF
+# Each CI partition must run in its own test process. The complement
+# includes names outside Test[A-Z], not only the letters J through Z.
+mkdir -p "$REPO/internal/session"
+cat >"$REPO/internal/session/shard_test.go" <<'EOF'
+package session
+
+import (
+	"os"
+	"testing"
+)
+
+var ran bool
+
+func observe(t *testing.T) {
+	if ran {
+		t.Fatal("session shards shared a timeout")
+	}
+	ran = true
+	if err := os.WriteFile(os.Getenv("GUARD_PROBE")+"."+t.Name(), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestA(t *testing.T)      { observe(t) }
+func TestI(t *testing.T)      { observe(t) }
+func Test_other(t *testing.T) { observe(t) }
+EOF
 g add -A && g commit -qm change
 
 # run_check <markers> <container-env> : runs the self-check in the temp repo.
 run_check() {
-  rm -f "$PROBE"
+  rm -f "$PROBE" "$PROBE".Test*
   OUT=$(cd "$REPO" && env -u AGENTDECK_TEST_CONTAINER \
     ${2:+AGENTDECK_TEST_CONTAINER=$2} \
     SELF_CHECK_CONTAINER_MARKERS="$1" BASE_REF=base GOTOOLCHAIN=local \
@@ -105,6 +132,9 @@ if [ "${AGENTDECK_TEST_CONTAINER:-0}" = 1 ] || [ -e /.dockerenv ] || [ -e /run/.
   for mode in marker env; do
     if [ "$mode" = marker ]; then run_check "$SANDBOX/marker" ""; else run_check "$SANDBOX/no-such-marker" 1; fi
     [ -s "$PROBE" ] && pass "$mode: go test ran" || fail "$mode: go test did not run"
+    for name in TestA TestI Test_other; do
+      [ -f "$PROBE.$name" ] && pass "$mode: ran $name" || fail "$mode: missing $name"
+    done
     has '^PASS  sandboxed-tests' && pass "$mode: sandboxed-tests PASS" || fail "$mode: sandboxed-tests not PASS"
     has '^PASS  revert-check' && pass "$mode: revert-check PASS" || fail "$mode: revert-check not PASS"
     has '^Ready to open' && pass "$mode: reported ready" || fail "$mode: not reported ready"

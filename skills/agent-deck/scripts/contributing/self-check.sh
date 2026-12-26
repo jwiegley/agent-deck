@@ -193,6 +193,32 @@ sandboxed() {
   HOME="$SANDBOX_HOME" XDG_CONFIG_HOME= XDG_DATA_HOME= XDG_CACHE_HOME= CLAUDE_CONFIG_DIR= \
     GOMODCACHE="$GOMODCACHE_SAVED" GOCACHE="$GOCACHE_SAVED" "$@"
 }
+# Match CI's session-a/b/c and scripts/test.sh. The session package alone
+# can exceed a single 20m deadline. Keep that budget for each partition,
+# finish all three, and never let a later pass mask an earlier failure.
+sandboxed_tests() {
+  local packages="$*" pkg session="" status=0
+  local -a rest=()
+  if [ "$packages" = "./..." ]; then
+    packages=$(sandboxed go list ./...) || return 1
+  fi
+  [ -n "$packages" ] || return 1
+  for pkg in $packages; do
+    case "$pkg" in
+      */internal/session) session="$pkg" ;;
+      *) rest+=("$pkg") ;;
+    esac
+  done
+  if [ "${#rest[@]}" -gt 0 ]; then
+    sandboxed go test -timeout 20m "${rest[@]}" || status=1
+  fi
+  if [ -n "$session" ]; then
+    sandboxed go test -count=1 -timeout 20m -run '^Test[A-C]' "$session" || status=1
+    sandboxed go test -count=1 -timeout 20m -run '^Test[D-I]' "$session" || status=1
+    sandboxed go test -count=1 -timeout 20m -skip '^Test[A-I]' "$session" || status=1
+  fi
+  return "$status"
+}
 cleanup() { rm -rf "$SANDBOX_HOME" 2>/dev/null; }
 trap cleanup EXIT
 
@@ -223,7 +249,7 @@ if [ -n "$GO_CHANGED" ] && [ "$HAVE_GO" = 1 ]; then
   fi
   if [ "$IN_CONTAINER" != 1 ]; then
     WARN sandboxed-tests "$NO_CONTAINER_MSG"; TESTS_GATED=1
-  elif OUT=$(sandboxed go test -timeout 20m $PKGS 2>&1); then PASS sandboxed-tests "$PKGS"
+  elif OUT=$(sandboxed_tests $PKGS 2>&1); then PASS sandboxed-tests "$PKGS"
   else FAIL sandboxed-tests "$(echo "$OUT" | grep -E '^(--- FAIL|FAIL|# )' | head -5 | tr '\n' ' | ')"; fi
 
   # 5. a test exists for production changes, in a package you actually touched
