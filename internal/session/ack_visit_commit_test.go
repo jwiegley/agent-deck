@@ -54,10 +54,19 @@ func TestObservedRowPublishIsOneStepWithItsRevisionCheck(t *testing.T) {
 	require.False(t, inst.tmuxSession.IsAcknowledged(), "the busy sample after the row clears the mark")
 }
 
+// The inert fixture starts tmux directly. Publish normal ownership proof
+// before racing an acknowledgment against a generation-bound kill.
+func newOwnedVisitInstance(t *testing.T, name string) *Instance {
+	t.Helper()
+	inst := newIssue2361Instance(t, name)
+	require.NoError(t, stampRuntimeCandidate(inst.tmuxSession, inst.RuntimeState(), "claude", inst.ClaudeSessionID))
+	return inst
+}
+
 // A confirmed kill is a lifecycle input, not a hook record: a visit whose
 // mark write it beats is dropped, not retried onto the stopped session.
 func TestLocalVisitDroppedAcrossConfirmedKill(t *testing.T) {
-	inst := newIssue2361Instance(t, "ack-visit-kill")
+	inst := newOwnedVisitInstance(t, "ack-visit-kill")
 	inst.SetStatusThreadSafe(StatusWaiting)
 	inst.tmuxSession.ResetAcknowledged()
 	attempts := 0

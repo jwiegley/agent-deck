@@ -97,10 +97,10 @@ func TestLocalVisitCannotUseRetiredBindingAfterRestore(t *testing.T) {
 	}
 }
 
-// A hook-only retry never waits on Instance.mu: Kill holds it across its
-// tmux command, so a contended retry is dropped (Codex round 10, finding 2).
+// A visit decided before teardown must neither wait on the conditional
+// kill's tmux I/O nor retry onto the pane being torn down.
 func TestLocalVisitRetryDoesNotWaitOnKillIO(t *testing.T) {
-	inst := newIssue2361Instance(t, "ack-retry-kill")
+	inst := newOwnedVisitInstance(t, "ack-retry-kill")
 	inst.SetStatusThreadSafe(StatusWaiting)
 	pane := inst.GetTmuxSession()
 	pane.ResetAcknowledged()
@@ -109,7 +109,7 @@ func TestLocalVisitRetryDoesNotWaitOnKillIO(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	started, gate := filepath.Join(dir, "started"), filepath.Join(dir, "release")
-	shim := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = kill-session ]; then\n    : > '" + started +
+	shim := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"${a%% *}\" = kill-session ]; then\n    : > '" + started +
 		"'\n    while [ ! -f '" + gate + "' ]; do sleep 0.01; done\n  fi\ndone\nexec '" + realTmux + "' \"$@\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -120,7 +120,13 @@ func TestLocalVisitRetryDoesNotWaitOnKillIO(t *testing.T) {
 	killed := make(chan struct{})
 	var killErr error
 	setMarkSeenHook(t, func() {
-		pane.BumpAckGeneration() // a hook record only: the visit retries
+		select {
+		case <-decided:
+			t.Error("the visit retried during teardown")
+			return
+		default:
+		}
+		pane.BumpAckGeneration() // a hook record alone would let the visit retry
 		close(decided)
 		<-resume
 	})
@@ -150,8 +156,7 @@ func TestLocalVisitRetryDoesNotWaitOnKillIO(t *testing.T) {
 		return err == nil
 	}, 3*time.Second, time.Millisecond, "kill-session did not start")
 
-	// Wake the first decision: its mark fails on the hook bump, and the
-	// next Instance.mu acquisition is the retry's.
+	// Release the first decision while the real kill is still blocked.
 	select {
 	case resume <- struct{}{}:
 	case <-time.After(time.Second):
@@ -167,7 +172,7 @@ func TestLocalVisitRetryDoesNotWaitOnKillIO(t *testing.T) {
 				t.Log(stack)
 			}
 		}
-		t.Error("the hook-only retry waited on kill-session holding Instance.mu")
+		t.Error("the hook-only retry waited on kill-session")
 	}
 
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))

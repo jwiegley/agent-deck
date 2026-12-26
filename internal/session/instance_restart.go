@@ -532,7 +532,7 @@ func (i *Instance) killInternalLocked(selection RuntimeSelection, sync, deleteRo
 	if candidate != nil {
 		discoveredChildren, tmuxErr = discoverCapturedRuntimeChildrenFn(i, *candidate)
 		if tmuxErr == nil {
-			tmuxErr = terminateCapturedRuntimeFn(*candidate, sync)
+			tmuxErr = i.terminateCapturedRuntime(expected, *candidate, sync)
 		}
 	}
 	if tmuxErr != nil {

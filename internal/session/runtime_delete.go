@@ -304,6 +304,18 @@ func (i *Instance) captureDestructiveRuntimeCandidateLocked(
 	return selected, nil
 }
 
+// terminateCapturedRuntime invalidates pending visits before kill I/O, which
+// runs without i.mu. A hook-only retry cannot mark the dying pane. A failed
+// kill leaves the existing seen mark and status intact.
+func (i *Instance) terminateCapturedRuntime(expected statedb.RuntimeState, candidate tmux.RuntimeGenerationCandidate, wait bool) error {
+	i.mu.Lock()
+	if samePhysicalRuntime(i.runtimeStateSnapshotLocked(), expected) {
+		i.bumpAckLifecycleLocked()
+	}
+	i.mu.Unlock()
+	return terminateCapturedRuntimeFn(candidate, wait)
+}
+
 // terminateTransitionPredecessor stops the exact runtime captured when the
 // caller acquired restart transition authority. The caller already holds the
 // per-instance transition lock, so this helper performs the durable status
@@ -325,7 +337,7 @@ func (i *Instance) terminateTransitionPredecessor(authority *runtimeTransitionAu
 		if err != nil || candidate == nil {
 			return err
 		}
-		return terminateCapturedRuntimeFn(*candidate, false)
+		return i.terminateCapturedRuntime(selected, *candidate, false)
 	}
 	if authority.db == nil {
 		return fmt.Errorf("runtime database unavailable")
@@ -360,7 +372,7 @@ func (i *Instance) terminateTransitionPredecessor(authority *runtimeTransitionAu
 		return err
 	}
 	if candidate != nil {
-		err = terminateCapturedRuntimeFn(*candidate, false)
+		err = i.terminateCapturedRuntime(selected, *candidate, false)
 	}
 	if err != nil {
 		if releaseErr := release(selected.Status); releaseErr != nil {

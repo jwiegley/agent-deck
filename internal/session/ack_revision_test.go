@@ -90,11 +90,8 @@ func TestObservedIdleRowDecidedBeforeLifecycleCommitIsDropped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
-			inst := newIssue2361Instance(t, "test-ack-observed-lifecycle")
+			inst := newOwnedVisitInstance(t, "test-ack-observed-lifecycle")
 			inst.Status = StatusWaiting
-			// The fixture starts tmux directly. Give Kill the same ownership
-			// proof a normal launch publishes before the observed row races it.
-			require.NoError(t, stampRuntimeCandidate(inst.tmuxSession, inst.RuntimeState(), "claude", inst.ClaudeSessionID))
 			inst.tmuxSession.ResetAcknowledged()
 			release := holdTmuxLockWithRespawn(t, inst)
 
