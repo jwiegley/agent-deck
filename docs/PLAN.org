@@ -129,6 +129,24 @@ internal/update/timer.go InstallTimerPlan (darwin, :301-303 at 0953876e) writes 
 ]
 #+end_src
 
+* DONE [#C] Ignore preview clicks until upstream offers a preference
+:PROPERTIES:
+:OBR_SCHEMA_VERSION: 17
+:ID:       agent-deck-436
+:LABELS:   []
+:ISSUE_TYPE: task
+:CREATED:  [2026-12-28 Mon 16:56]
+:MODIFIED: [2026-12-28 Mon 16:58]
+:CREATED_BY: johnw
+:FINISHED: [2026-12-28 Mon 16:58]
+:CLOSE_REASON: Keep preview clicks inert pending an upstream opt-out. Docker regression tests failed on cf5fe5341 and pass with the guard; list selection, double-click and Enter still work.
+:SOURCE_REPO: agent-deck
+:SOURCE_REPO_PATH: /Users/johnw/src/fork/agent-deck
+:ORIGINAL_SIZE: 0
+:END:
+
+Temporary fork policy for #3555: keep preview left clicks inert without changing session list or Enter behavior. Retire when upstream supports opt-out.
+
 * TODO [#E] agent-deck --help: 'conductor teardown' line overstates what teardown removes (main.go:4787)
 :PROPERTIES:
 :OBR_SCHEMA_VERSION: 17

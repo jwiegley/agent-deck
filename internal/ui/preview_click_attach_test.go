@@ -27,66 +27,45 @@ func newPreviewClickTestHome(width, height int, embedded bool) (*Home, *session.
 	return home, inst
 }
 
-func TestPreviewClickAttachesSelectedSession_ClassicDual(t *testing.T) {
-	home, _ := newPreviewClickTestHome(100, 30, false)
-
-	click := tea.MouseMsg{X: 60, Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
-	model, cmd := home.Update(click)
+func assertPreviewClickIgnored(t *testing.T, home *Home, x, y int) {
+	t.Helper()
+	cursor := home.cursor
+	model, cmd := home.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	h := model.(*Home)
-
-	if cmd == nil {
-		t.Fatalf("left-click in preview pane (classic dual) returned nil cmd, want attach cmd")
-	}
-	if !h.isAttaching.Load() {
-		t.Fatalf("isAttaching = false after preview pane click in classic dual layout, want true")
-	}
-	if h.cursor != 0 {
-		t.Fatalf("cursor = %d, want 0 (unchanged)", h.cursor)
+	if h.cursor != cursor || h.isAttaching.Load() || h.embeddedMode || cmd != nil || len(h.resumingSessions) != 0 {
+		t.Fatalf("preview click: cursor=%d (was %d), attaching=%v embedded=%v cmd=%v resuming=%d",
+			h.cursor, cursor, h.isAttaching.Load(), h.embeddedMode, cmd != nil, len(h.resumingSessions))
 	}
 }
 
-func TestPreviewClickAttachesSelectedSession_EmbeddedDual(t *testing.T) {
-	home, inst := newPreviewClickTestHome(100, 30, true)
+func TestPreviewClickIgnoredOnSession(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		embedded bool
+		exists   bool
+	}{
+		{"classic running", false, true},
+		{"embedded running", true, true},
+		{"classic stopped", false, false},
+		{"embedded stopped", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dual, _ := newPreviewClickTestHome(100, 30, tc.embedded)
+			dual.sessionExists = func(*session.Instance) bool { return tc.exists }
+			assertPreviewClickIgnored(t, dual, 60, 10)
 
-	click := tea.MouseMsg{X: 60, Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
-	model, cmd := home.Update(click)
-	h := model.(*Home)
-
-	if !h.embeddedMode {
-		t.Fatalf("left-click in preview pane (embedded dual) did not enter embedded mode (err=%v)", h.err)
-	}
-	if h.insertModeSessionID != inst.ID {
-		t.Fatalf("insertModeSessionID = %q, want %q", h.insertModeSessionID, inst.ID)
-	}
-	if cmd == nil {
-		t.Fatalf("left-click in preview pane (embedded dual) returned nil cmd, want embedded start cmd")
+			stacked, _ := newPreviewClickTestHome(65, 40, tc.embedded)
+			stacked.sessionExists = dual.sessionExists
+			top := stacked.stackedPreviewTopY()
+			if top < 0 {
+				t.Fatal("expected stacked preview")
+			}
+			assertPreviewClickIgnored(t, stacked, 15, top+1)
+		})
 	}
 }
 
-func TestPreviewClickAttachesSelectedSession_Stacked(t *testing.T) {
-	home, inst := newPreviewClickTestHome(65, 40, true)
-	previewTop := home.stackedPreviewTopY()
-	if previewTop < 0 {
-		t.Fatalf("precondition: stackedPreviewTopY() = %d, want >= 0", previewTop)
-	}
-
-	// Click inside stacked preview area attaches.
-	click := tea.MouseMsg{X: 15, Y: previewTop + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
-	model, cmd := home.Update(click)
-	h := model.(*Home)
-
-	if !h.embeddedMode {
-		t.Fatalf("left-click in stacked preview pane did not enter embedded mode (err=%v)", h.err)
-	}
-	if h.insertModeSessionID != inst.ID {
-		t.Fatalf("insertModeSessionID = %q, want %q", h.insertModeSessionID, inst.ID)
-	}
-	if cmd == nil {
-		t.Fatalf("left-click in stacked preview pane returned nil cmd")
-	}
-}
-
-func TestPreviewClickAttachesRemoteSession(t *testing.T) {
+func TestPreviewClickIgnoredOnRemoteSession(t *testing.T) {
 	remote := &session.RemoteSessionInfo{ID: "remote-1", Title: "lab-claude", Status: "running", Tool: "claude"}
 	items := []session.Item{
 		{Type: session.ItemTypeRemoteSession, RemoteSession: remote, RemoteName: "lab", Level: 1},
@@ -98,16 +77,7 @@ func TestPreviewClickAttachesRemoteSession(t *testing.T) {
 	}
 	home.cursor = 0
 
-	click := tea.MouseMsg{X: 60, Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
-	model, _ := home.Update(click)
-	h := model.(*Home)
-
-	if !h.embeddedMode {
-		t.Fatalf("left-click in preview pane on remote session did not enter embedded mode (err=%v)", h.err)
-	}
-	if h.insertModeRemoteName != "lab" || h.insertModeRemoteID != "remote-1" {
-		t.Fatalf("embedded target = %q/%q, want lab/remote-1", h.insertModeRemoteName, h.insertModeRemoteID)
-	}
+	assertPreviewClickIgnored(t, home, 60, 10)
 }
 
 func TestPreviewClickIgnoresNonLeftAndNonPress(t *testing.T) {
@@ -283,7 +253,7 @@ func TestPreviewClickBlockedDuringSessionRefPick(t *testing.T) {
 	}
 }
 
-func TestPreviewClickIgnoredUntilSizeWarningClears(t *testing.T) {
+func TestPreviewClickIgnoredBeforeAndAfterSizeWarningClears(t *testing.T) {
 	h, _ := newPreviewClickTestHome(100, 10, false)
 	click := tea.MouseMsg{X: 60, Y: 4, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
 	if !strings.Contains(h.View(), "Terminal too small") {
@@ -293,7 +263,5 @@ func TestPreviewClickIgnoredUntilSizeWarningClears(t *testing.T) {
 		t.Fatalf("click on size warning attached=%t command=%t", h.isAttaching.Load(), cmd != nil)
 	}
 	h.height = 30
-	if _, cmd := h.Update(click); !h.isAttaching.Load() || cmd == nil {
-		t.Fatal("click did not attach after restoring the preview")
-	}
+	assertPreviewClickIgnored(t, h, click.X, click.Y)
 }

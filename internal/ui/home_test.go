@@ -3145,7 +3145,7 @@ func TestMouseDoubleClickTogglesGroup(t *testing.T) {
 	t.Error("test-group not found in flatItems after double-click")
 }
 
-func TestMouseClickInPreviewPanelKeepsCursorAndAttaches(t *testing.T) {
+func TestMouseClickInPreviewPanelKeepsCursorWithoutAttaching(t *testing.T) {
 	items := []session.Item{
 		{Type: session.ItemTypeSession, Session: &session.Instance{ID: "s1", Title: "S1"}, Level: 0},
 		{Type: session.ItemTypeSession, Session: &session.Instance{ID: "s2", Title: "S2"}, Level: 0},
@@ -3154,8 +3154,7 @@ func TestMouseClickInPreviewPanelKeepsCursorAndAttaches(t *testing.T) {
 	home := newTestHomeWithItems(100, 30, items) // dual layout (width >= 80)
 	home.cursor = 0
 
-	// Click in preview panel (x=50, well past 35% of 100): cursor stays on s1
-	// and the preview click initiates attach/restart for the selected session.
+	// A preview click must leave s1 selected without opening it.
 	msg := tea.MouseMsg{
 		X:      50,
 		Y:      5,
@@ -3168,8 +3167,8 @@ func TestMouseClickInPreviewPanelKeepsCursorAndAttaches(t *testing.T) {
 	if h.cursor != 0 {
 		t.Errorf("cursor = %d after click in preview panel, want 0 (unchanged)", h.cursor)
 	}
-	if cmd == nil {
-		t.Errorf("cmd = nil after click in preview panel, want attach/restart cmd for selected session")
+	if cmd != nil || h.isAttaching.Load() || len(h.resumingSessions) != 0 {
+		t.Error("click in preview panel should not attach or restart a session")
 	}
 }
 
@@ -3223,7 +3222,7 @@ func TestMouseIgnoredWhenDialogVisible(t *testing.T) {
 	}
 }
 
-func TestMouseClickInStackedPreviewAreaKeepsCursorAndAttaches(t *testing.T) {
+func TestMouseClickInStackedPreviewAreaKeepsCursorWithoutAttaching(t *testing.T) {
 	// Generate enough items to fill the list area
 	items := make([]session.Item, 30)
 	for i := range items {
@@ -3249,8 +3248,8 @@ func TestMouseClickInStackedPreviewAreaKeepsCursorAndAttaches(t *testing.T) {
 	if h.cursor != 0 {
 		t.Errorf("cursor = %d after click in stacked preview area, want 0 (unchanged)", h.cursor)
 	}
-	if cmd == nil {
-		t.Errorf("cmd = nil after click in stacked preview area, want attach/restart cmd for selected session")
+	if cmd != nil || h.isAttaching.Load() || len(h.resumingSessions) != 0 {
+		t.Error("click in stacked preview area should not attach or restart a session")
 	}
 }
 
